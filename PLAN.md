@@ -26,7 +26,7 @@ for a decision).
 | 4 | Own photos (R2) | done |
 | 5 | Email | done locally; live sender blocked |
 | 6 | Deployment and backups | blocked |
-| 7 | Encryption at rest | done (tests); the dev database sealed at the next start |
+| 7 | Encryption at rest | done; the dev database sealed 1 Dec 2026 |
 | 8 | Server for the held-back screens | open (devices and complaints built; notifications open) |
 | 9 | Membership and billing | blocked |
 | 10 | After the phone app | open |
