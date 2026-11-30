@@ -58,10 +58,12 @@ test('a deleted account’s photos go with it, and no one else’s', async () =>
       });
     assert.equal(t.photos.keys().length, 2);
     await t.call('DELETE', '/account', { password: 'correct horse' }, a.accessToken);
-    await t.db.query("UPDATE users SET delete_at = now() - interval '1 second' WHERE email = 'alex@example.com'");
-    assert.equal(await purgeAccounts(createRepo(t.db), t.photos), 1);
-    const { rows } = await t.db.query("SELECT id FROM users WHERE email = 'sam@example.com'");
-    assert.deepEqual(t.photos.keys(), [`u/${rows[0].id}/${ID}.jpg`]);
+    const repo = createRepo(t.db, t.cfg.keys),
+      alex = (await repo.userByEmail('alex@example.com'))!.id;
+    await t.db.query("UPDATE users SET delete_at = now() - interval '1 second' WHERE id = $1", [alex]);
+    assert.equal(await purgeAccounts(repo, t.photos), 1);
+    const sam = (await repo.userByEmail('sam@example.com'))!.id;
+    assert.deepEqual(t.photos.keys(), [`u/${sam}/${ID}.jpg`]);
   } finally {
     await t.close();
   }

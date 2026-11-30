@@ -1,3 +1,5 @@
+import { loadKeys } from './crypto.ts';
+
 // Every setting the server reads, from the environment (documented in .env.example). Missing or bad values stop the server at start.
 const need = (k: string) => {
   const v = process.env[k];
@@ -37,6 +39,8 @@ export function loadConfig(env: 'app' | 'test' = 'app') {
     accessMs: int('ACCESS_TOKEN_MINUTES', 15) * 60_000,
     refreshMs: int('REFRESH_TOKEN_DAYS', 30) * 86_400_000,
     r2: r2Config(),
+    // Encryption at rest (src/crypto.ts): without the master key the server won't start.
+    keys: loadKeys(need('MASTER_KEY_FILE')),
   };
 }
 export type Config = ReturnType<typeof loadConfig>;

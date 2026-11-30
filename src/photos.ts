@@ -106,13 +106,16 @@ export const photoRoutes = (repo: Repo, store: PhotoStore) => async (app: Fastif
     // Only JPEGs (they start FF D8 FF), so the bucket never holds anything a browser would run.
     if (!Buffer.isBuffer(b) || b.length < 4 || b[0] !== 0xff || b[1] !== 0xd8 || b[2] !== 0xff)
       return reply.code(415).send({ error: 'not_a_jpeg' });
-    await store.put(photoKey(req.user, req.params.id), b);
+    await store.put(photoKey(req.user, req.params.id), await repo.sealPhoto(req.user, req.params.id, b));
     return { id: req.params.id };
   });
   app.get<P>('/photos/:id', { schema: { params } }, async (req, reply) => {
     const b = await store.get(photoKey(req.user, req.params.id));
     if (!b) return reply.code(404).send({ error: 'not_found' });
-    return reply.type('image/jpeg').header('cache-control', 'private, max-age=31536000, immutable').send(b);
+    return reply
+      .type('image/jpeg')
+      .header('cache-control', 'private, max-age=31536000, immutable')
+      .send(await repo.openPhoto(req.user, req.params.id, b));
   });
   app.delete<P>('/photos/:id', { schema: { params } }, async (req) => {
     await store.delete(photoKey(req.user, req.params.id));

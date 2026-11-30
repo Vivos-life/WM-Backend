@@ -19,7 +19,7 @@ export async function buildApp(db: Db, cfg: Config, mail: Mailer, photos: PhotoS
     ajv: { customOptions: { removeAdditional: false } },
   });
   await app.register(rateLimit, { global: false });
-  const repo = createRepo(db);
+  const repo = createRepo(db, cfg.keys);
   app.get('/health', async () => {
     await repo.health();
     return { ok: true };

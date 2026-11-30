@@ -1,4 +1,8 @@
 // Test-only. A fresh, migrated test database and an app on it, with no network port.
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { buildApp } from '../src/app.ts';
 import { loadConfig, type Config } from '../src/config.ts';
 import { connect, migrate } from '../src/db.ts';
@@ -13,6 +17,13 @@ process.env.MAIL_FROM ||= 'What Matters <test@example.com>';
 process.env.COMPLAINTS_TO = 'complaints@example.com'; // the test's own, whatever .env says
 // Photos go to memory in tests; the R2 settings only need to be present.
 for (const k of ['R2_ACCOUNT_ID', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R2_BUCKET']) process.env[k] ||= 'unused';
+/** A master key file of the tests' own, never the one in .env. */
+export function testKeyFile() {
+  const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'wm-key-')), 'master.key');
+  fs.writeFileSync(f, crypto.randomBytes(32).toString('base64'), { mode: 0o600 });
+  return f;
+}
+process.env.MASTER_KEY_FILE = testKeyFile();
 
 export async function fresh(over: Partial<Config> = {}) {
   const cfg = { ...loadConfig('test'), ...over };

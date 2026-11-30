@@ -32,11 +32,10 @@ test('register and login; errors never say whether an email has an account', asy
     assert.equal(ok.statusCode, 201);
     assert.deepEqual(ok.json(), { verify: true }, 'no tokens until the email is verified');
     await t.call('POST', '/auth/verify', { email: 'alex@example.com', code: await t.codeFor('alex@example.com') });
-    assert.deepEqual(
-      (await t.db.query('SELECT email FROM users')).rows,
-      [{ email: 'alex@example.com' }],
-      'stored once, lower-cased',
-    );
+    const users = (await t.db.query<{ id: string; email: Buffer }>('SELECT id, email FROM users')).rows;
+    assert.equal(users.length, 1, 'stored once');
+    assert.ok(!users[0].email.includes('alex'), 'sealed in the database');
+    assert.equal(await createRepo(t.db, t.cfg.keys).emailOf(users[0].id), 'alex@example.com', 'lower-cased');
 
     const taken = await t.call('POST', '/auth/register', { email: 'alex@example.com', password: 'another one' });
     assert.equal(taken.statusCode, 400, 'same email, other case');
@@ -246,7 +245,7 @@ test('account deletion: password again, 30 days to change your mind, then everyt
       b = await t.register('sam@example.com');
     await t.call('PUT', '/blobs/pf', { version: 0, envelope: env('sealed') }, a.accessToken);
     await t.call('PUT', '/blobs/pf', { version: 0, envelope: env('sam') }, b.accessToken);
-    const repo = createRepo(t.db),
+    const repo = createRepo(t.db, t.cfg.keys),
       days = async () => {
         const d = (await t.call('GET', '/account', undefined, a.accessToken)).json().deleteAt;
         return d && Math.round((Date.parse(d) - Date.now()) / 86_400_000);
@@ -279,10 +278,12 @@ test('account deletion: password again, 30 days to change your mind, then everyt
     await t.call('DELETE', '/account', { password: 'correct horse' }, a.accessToken);
 
     // The date comes: the account, its sessions and its records go; other accounts are untouched.
-    await t.db.query("UPDATE users SET delete_at = now() - interval '1 second' WHERE email = 'alex@example.com'");
+    const alex = (await repo.userByEmail('alex@example.com'))!.id;
+    await t.db.query("UPDATE users SET delete_at = now() - interval '1 second' WHERE id = $1", [alex]);
     assert.equal((await repo.purgeDeleted()).length, 1);
-    const left = async (sql: string) => (await t.db.query(sql)).rows.map((r) => r.email ?? r.n);
-    assert.deepEqual(await left('SELECT email FROM users'), ['sam@example.com']);
+    const left = async (sql: string) => (await t.db.query(sql)).rows.map((r) => r.n);
+    assert.equal(await repo.userByEmail('alex@example.com'), null);
+    assert.ok(await repo.userByEmail('sam@example.com'));
     assert.deepEqual(
       await left('SELECT count(*)::int AS n FROM blobs'),
       [1],
@@ -507,8 +508,12 @@ test('complaints: signed in only, saved with a reference, emailed to COMPLAINTS_
     assert.deepEqual(replies, []);
     assert.match(ref, /^WM-[0-9A-F]{8}$/);
     assert.equal((Date.parse(ack) - Date.parse(date)) / 86_400_000, 30);
-    const saved = await t.db.query('SELECT ref, body FROM complaints');
-    assert.deepEqual(saved.rows, [{ ref, body: 'You kept my old photo.' }]);
+    const saved = (await t.db.query<{ ref: string; body: Buffer }>('SELECT ref, body FROM complaints')).rows;
+    assert.deepEqual(
+      saved.map((x) => [x.ref, x.body.includes('photo')]),
+      [[ref, false]],
+      'kept, sealed',
+    );
     await new Promise((res) => setImmediate(res));
     const m = t.sent.findLast((x) => x.to === 'complaints@example.com')!;
     assert.equal(m.subject, 'Complaint ' + ref);

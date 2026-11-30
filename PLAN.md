@@ -26,7 +26,7 @@ for a decision).
 | 4 | Own photos (R2) | done |
 | 5 | Email | done locally; live sender blocked |
 | 6 | Deployment and backups | blocked |
-| 7 | Encryption at rest | open |
+| 7 | Encryption at rest | done (tests); the dev database sealed at the next start |
 | 8 | Server for the held-back screens | open (devices and complaints built; notifications open) |
 | 9 | Membership and billing | blocked |
 | 10 | After the phone app | open |
@@ -67,13 +67,15 @@ To build: the VPS (process manager, HTTPS, Postgres, migrations on start as now)
 account from backups within 35 days (the privacy notice promises it). Done when the app on a phone off the laptop's Wi-Fi signs
 in, syncs and restores from a backup. **Waits for:** the VPS and the live email sender.
 
-### 7. Encryption at rest: open
+### 7. Encryption at rest: done
 
-Decided (28 Nov 2026, `../AGENTS.md`): the server holds the keys. Every SQL statement is in `src/repo.ts` and every sensitive
-value passes its `lock()`/`unlock()`, so encryption is added in that one file: AES-256-GCM, a data key per account wrapped by
-the master key (with a key id, so the master key can be rotated), an HMAC lookup column for emails. Photos are encrypted with
-the account's key before they go to R2. The master key is read from a file on the VPS; the owner keeps the offline copy. The
-VPS disk and backups are encrypted in phase 6.
+Decided 28 Nov 2026, built 1 Dec 2026 (`../AGENTS.md`). `src/crypto.ts`: AES-256-GCM, a data key per account (`users.data_key`)
+wrapped by the master key from `MASTER_KEY_FILE`, with the master key's id so the wrong file is named, not guessed. `src/repo.ts`
+`lock()`/`unlock()` seal the email (found by an HMAC, `email_hash`), device names, complaints, household records and photos (in
+R2), each bound to its account and place. Migration 006 turns the text columns into bytes; `repo.sealOld()` seals accounts
+stored before it at each start (`test/crypto.test.ts`). Left: a keyring to rotate the master key (`loadKeys`), then a migration
+making `data_key` NOT NULL and dropping `sealOld` and the plain-photo fallback (`openPhoto`). The VPS disk and backups are
+encrypted in phase 6; the key file stays out of backups. Local debugging: `../tools/household.ts` (outside the repo).
 
 ### 8. Server for the held-back screens: open
 

@@ -9,13 +9,16 @@ import { purgeAccounts, r2Store } from './photos.ts';
 const cfg = loadConfig();
 const db = connect(cfg.databaseUrl);
 await migrate(db);
+// Accounts stored before encryption are sealed before anything is served.
+const repo = createRepo(db, cfg.keys);
+const sealed = await repo.sealOld();
 const photos = r2Store(cfg.r2);
 const app = await buildApp(db, cfg, smtpMailer(cfg), photos);
 await app.listen({ host: cfg.host, port: cfg.port });
+if (sealed) app.log.info({ accounts: sealed }, 'stored accounts sealed');
 
 // Accounts past their deletion date are removed at start and every hour.
 // ponytail: an in-process timer for one server; a system timer (cron, systemd) if it ever runs as several.
-const repo = createRepo(db);
 const purge = () =>
   purgeAccounts(repo, photos).then(
     (n) => {
