@@ -1,5 +1,5 @@
 // Encryption at rest (src/crypto.ts, src/repo.ts lock): nothing a person gave is readable in the database or the photo store,
-// a sealed value opens only for its own account and place, the wrong master key is refused, and old rows are sealed in place.
+// a sealed value opens only for its own account and place, and the wrong master key is refused.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fresh, testKeyFile } from './helpers.ts';
@@ -98,39 +98,6 @@ test('another master key is refused', async () => {
       { id } = (await createRepo(t.db, t.cfg.keys).userByEmail('alex@example.com'))!;
     await assert.rejects(other.emailOf(id), /different master key/);
     assert.equal(await other.userByEmail('alex@example.com'), null, 'the email lookup needs the same key');
-  } finally {
-    await t.close();
-  }
-});
-
-test('accounts stored before encryption are sealed in place, once, and still work', async () => {
-  const t = await fresh();
-  try {
-    // An account as migration 006 leaves one from before: plain bytes, no data key.
-    const { accessToken } = await t.register();
-    const repo = createRepo(t.db, t.cfg.keys),
-      { id } = (await repo.userByEmail('alex@example.com'))!;
-    await t.db.query(
-      "UPDATE users SET email = convert_to('alex@example.com', 'UTF8'), email_hash = NULL, data_key = NULL WHERE id = $1",
-      [id],
-    );
-    await t.db.query("INSERT INTO blobs (user_id, kind, version, envelope) VALUES ($1, 'cfg', 1, 'old record')", [id]);
-    await t.db.query("INSERT INTO complaints (user_id, ref, body) VALUES ($1, 'WM-0', 'old complaint')", [id]);
-    await t.db.query("UPDATE sessions SET device = 'Old phone' WHERE user_id = $1", [id]);
-
-    assert.equal(await repo.sealOld(), 1);
-    assert.equal(await repo.sealOld(), 0, 'nothing left to seal');
-    assert.equal(await repo.emailOf(id), 'alex@example.com');
-    assert.equal((await repo.blobs(id))[0].envelope.toString(), 'old record');
-    assert.equal((await repo.complaintsOf(id))[0].body, 'old complaint');
-    assert.equal((await t.call('GET', '/account/devices', undefined, accessToken)).json().devices[0].name, 'Old phone');
-    assert.equal(
-      (await t.call('POST', '/auth/login', { email: 'alex@example.com', password: 'correct horse' })).statusCode,
-      200,
-      'signs in by email again',
-    );
-    const raw = (await t.db.query<{ e: Buffer }>('SELECT email AS e FROM users')).rows[0].e;
-    assert.ok(!raw.includes('alex'));
   } finally {
     await t.close();
   }

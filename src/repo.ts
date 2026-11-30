@@ -300,52 +300,7 @@ export function createRepo(db: Db, keys: Keys) {
 
     // ---- Photos (kept in R2 by src/photos.ts, sealed here with the account's key)
     sealPhoto: (userId: string, id: string, jpeg: Buffer) => lock(userId, 'photo ' + id, jpeg),
-    openPhoto: (userId: string, id: string, b: Buffer) =>
-      // ponytail: a photo stored before encryption starts FF D8 (a JPEG) and is served as it is; drop this once none are left.
-      b[0] === 0xff ? b : unlock(userId, 'photo ' + id, b),
-
-    /** Seals the accounts stored before encryption (data_key empty; migration 006 kept their values as plain bytes): each gets
-     *  a data key, and its email, device names, complaints and household records are sealed with it. How many accounts.
-     *  ponytail: runs at every start and finds nothing once done; drop it with a migration making data_key NOT NULL. */
-    async sealOld(): Promise<number> {
-      const { rows } = await db.query<{ id: string; email: Buffer }>(
-        'SELECT id, email FROM users WHERE data_key IS NULL',
-      );
-      for (const u of rows)
-        await tx(async (q) => {
-          const k = newDataKey(keys, u.id),
-            put = (place: string, b: Buffer) => seal(k.key, b, place + ':' + u.id),
-            email = u.email.toString('utf8');
-          await q('UPDATE users SET email = $2, email_hash = $3, data_key = $4 WHERE id = $1', [
-            u.id,
-            put('email', u.email),
-            emailHash(keys, email),
-            k.wrapped,
-          ]);
-          const ss = await q<{ id: string; device: Buffer }>(
-            'SELECT id, device FROM sessions WHERE user_id = $1 AND device IS NOT NULL',
-            [u.id],
-          );
-          for (const r of ss.rows)
-            await q('UPDATE sessions SET device = $2 WHERE id = $1', [r.id, put('device', r.device)]);
-          const cs = await q<{ id: string; body: Buffer }>('SELECT id, body FROM complaints WHERE user_id = $1', [
-            u.id,
-          ]);
-          for (const r of cs.rows)
-            await q('UPDATE complaints SET body = $2 WHERE id = $1', [r.id, put('complaint', r.body)]);
-          const bs = await q<{ kind: string; envelope: Buffer }>(
-            'SELECT kind, envelope FROM blobs WHERE user_id = $1',
-            [u.id],
-          );
-          for (const r of bs.rows)
-            await q('UPDATE blobs SET envelope = $3 WHERE user_id = $1 AND kind = $2', [
-              u.id,
-              r.kind,
-              put('blob ' + r.kind, r.envelope),
-            ]);
-        });
-      return rows.length;
-    },
+    openPhoto: (userId: string, id: string, b: Buffer) => unlock(userId, 'photo ' + id, b),
   };
 }
 export type Repo = ReturnType<typeof createRepo>;

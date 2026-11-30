@@ -1,6 +1,5 @@
 -- Encryption at rest (src/crypto.ts): each account's data key, wrapped by the master key, and the email's lookup hash. The
--- sensitive text columns become bytes. Rows from before stay readable until repo.sealOld() seals them at the next start
--- (it fills data_key), so nothing is lost.
+-- sensitive text columns become bytes. Rows from before were sealed once, by a start-up step since removed (007).
 ALTER TABLE users ADD COLUMN data_key bytea, ADD COLUMN email_hash bytea UNIQUE;
 -- Emails are compared by email_hash now, and normalised by the server (normEmail in src/auth.ts) before they're hashed.
 ALTER TABLE users DROP CONSTRAINT users_email_key, DROP CONSTRAINT users_email_check;

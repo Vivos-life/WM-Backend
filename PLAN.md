@@ -72,9 +72,10 @@ in, syncs and restores from a backup. **Waits for:** the VPS and the live email 
 Decided 28 Nov 2026, built 1 Dec 2026 (`../AGENTS.md`). `src/crypto.ts`: AES-256-GCM, a data key per account (`users.data_key`)
 wrapped by the master key from `MASTER_KEY_FILE`, with the master key's id so the wrong file is named, not guessed. `src/repo.ts`
 `lock()`/`unlock()` seal the email (found by an HMAC, `email_hash`), device names, complaints, household records and photos (in
-R2), each bound to its account and place. Migration 006 turns the text columns into bytes; `repo.sealOld()` seals accounts
-stored before it at each start (`test/crypto.test.ts`). Left: a keyring to rotate the master key (`loadKeys`), then a migration
-making `data_key` NOT NULL and dropping `sealOld` and the plain-photo fallback (`openPhoto`). The VPS disk and backups are
+R2), each bound to its account and place. Migration 006 turned the text columns into bytes; the dev database's rows and its
+one photo in R2 were sealed in place (1 Dec 2026), then migration 007 made `data_key` and `email_hash` required and the
+start-up sealing step was removed. Left, only if ISO 27001 or a partner asks: a keyring to rotate the master key, or the key
+held by a key management service (`../PLAN.md`); either changes `loadKeys` only. The VPS disk and backups are
 encrypted in phase 6; the key file stays out of backups. Local debugging: `../tools/household.ts` (outside the repo).
 
 ### 8. Server for the held-back screens: open
