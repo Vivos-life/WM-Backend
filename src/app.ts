@@ -9,10 +9,11 @@ import type { Config } from './config.ts';
 import type { Db } from './db.ts';
 import { createRepo } from './repo.ts';
 import type { Mailer } from './mail.ts';
+import { membershipRoutes } from './membership.ts';
 import { photoRoutes, type PhotoStore } from './photos.ts';
 import { supportRoutes } from './support.ts';
 
-export async function buildApp(db: Db, cfg: Config, mail: Mailer, photos: PhotoStore) {
+export async function buildApp(db: Db, cfg: Config, mail: Mailer, photos: PhotoStore, fetcher: typeof fetch = fetch) {
   // Logs never carry request bodies or headers: passwords, tokens and envelopes stay out of them (the Monzo PIN-in-logs lesson).
   const app = Fastify({
     logger: { level: 'info', serializers: { req: (r) => ({ method: r.method, url: r.url }) } },
@@ -31,6 +32,7 @@ export async function buildApp(db: Db, cfg: Config, mail: Mailer, photos: PhotoS
   await app.register(complaintRoutes(repo, cfg, mail));
   await app.register(photoRoutes(repo, photos));
   await app.register(supportRoutes(repo));
+  await app.register(membershipRoutes(repo, cfg, fetcher));
   await app.register(adminRoutes(repo, cfg, mail));
   return app;
 }

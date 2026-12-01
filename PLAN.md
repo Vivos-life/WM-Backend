@@ -28,9 +28,9 @@ for a decision).
 | 6 | Deployment and backups | blocked |
 | 7 | Encryption at rest | done; the dev database sealed 1 Dec 2026 |
 | 8 | Server for the held-back screens | open (devices and complaints built; notifications open) |
-| 9 | Membership and billing | open (RevenueCat; needs the development build) |
+| 9 | Membership and billing | built (RevenueCat; purchases tested only once the development build and store products exist) |
 | 10 | After the phone app | open |
-| 11 | Admin routes for the central Vivos panel | complaints and support access built (test sections Complaint replies, Support access); account help, membership open |
+| 11 | Admin routes for the central Vivos panel | complaints, support access and account help built (test sections Complaint replies, Support access, Account help); membership open |
 
 ### 1. Accounts and sessions: done
 
@@ -90,9 +90,13 @@ emails it to `COMPLAINTS_TO`; `GET /complaints` lists the person's own, newest f
 the admin panel, phase 11). Download your data and Move to a new phone need nothing
 here: the phone holds the household, and signing in moves it.
 
-### 9. Membership and billing: open
+### 9. Membership and billing: built
 
-Six months free once, two-tap cancel, read-only after it ends (handoff; three or six months is an owner decision). Billing is RevenueCat (`../AGENTS.md`): store purchases on the phone, membership state on the server from its webhooks.
+Six months free once, two-tap cancel, read-only after it ends (handoff; three or six months is an owner decision). Billing is RevenueCat (`../AGENTS.md`). Built 2 Dec 2026: `src/membership.ts` (status from joining date, free months and
+the paid state; `GET /account/membership`, `POST /account/membership/refresh`, `POST /webhooks/revenuecat` with its
+Authorization header), migration 010 (`memberships`), membership shown in the admin panel's account help. Off until
+`MEMBERSHIP_FREE_MONTHS` is set. Not built: the trial-end reminder 7 days before (the phone schedules reminders; it needs the
+free period's end from here).
 
 ### 10. After the phone app: open
 
@@ -115,5 +119,9 @@ that there is one (the reply itself stays in the app). Checked against the real 
 Support access (2 Dec 2026, `src/support.ts`, migration 009): turning on Let support see my plan sends the phone's readable
 copy (Download your data's), kept sealed for 24 hours by the server's clock; off deletes it, and the hourly purge removes
 expired ones. The panel asks `POST /admin/v1/support/access` by email: the copy while it lasts, else one 404 for no account
-and access off; each view is kept in `support_views`. Next here: account help and membership state, each with the panel's
-screen.
+and access off; each view is kept in `support_views`.
+
+Account help (2 Dec 2026, `src/admin.ts`): `/admin/v1/accounts` finds an account by email (made, email confirmed,
+deletion date, signed-in devices), signs one device or every device out, emails a new verification code (the same
+`codeSender` as sign-up), and schedules deletion (the person's own 30 days) or cancels it. Next here: membership state, with
+RevenueCat.

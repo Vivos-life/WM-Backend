@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DELETE_DAYS } from '../src/auth.ts';
 import { codeMail, DEFAULT_MOOD, MOODS } from '../src/mail.ts';
+import { membershipOf } from '../src/membership.ts';
 import tokens from '../src/design-tokens.json' with { type: 'json' };
 
 // The workspace's handoff, when this repo sits beside it.
@@ -781,6 +782,152 @@ test('support access: staff see the copy only while it is on, by email, and ever
     const repo = createRepo(t.db, t.cfg.keys);
     assert.equal(await repo.purgeSupportAccess(), 1);
     assert.equal((await t.db.query('SELECT 1 FROM support_access')).rowCount, 0);
+  } finally {
+    await t.close();
+  }
+});
+
+test('admin account help: find by email, sign devices out, resend the code, schedule and cancel deletion', async () => {
+  const t = await fresh({ adminSecret: ADMIN_SECRET });
+  try {
+    const act = (path: string, body: object = { staffId: 's1' }) => adminCall(t, 'POST', path, body);
+    const phone = await t.register();
+    const laptop = (
+      await t.call('POST', '/auth/login', { email: 'alex@example.com', password: 'correct horse' })
+    ).json();
+    assert.equal(
+      (await act('/admin/v1/accounts/lookup', { email: 'nobody@example.com', staffId: 's1' })).statusCode,
+      404,
+    );
+    assert.equal(
+      (await act('/admin/v1/accounts/lookup', { email: 'alex@example.com' })).statusCode,
+      400,
+      'who is asking',
+    );
+    const a = (await act('/admin/v1/accounts/lookup', { email: ' ALEX@example.com ', staffId: 's1' })).json();
+    assert.equal(a.email, 'alex@example.com');
+    assert.equal(a.verified, true);
+    assert.equal(a.deleteAt, null);
+    assert.equal(a.devices.length, 2);
+
+    // One device signed out: its token stops working, the other keeps going.
+    const devices = (await t.call('GET', '/account/devices', undefined, phone.accessToken)).json().devices;
+    const laptopId = devices.find((d: { me: boolean }) => !d.me).id;
+    assert.equal((await act(`/admin/v1/accounts/${a.id}/devices/${laptopId}/sign-out`)).statusCode, 204);
+    assert.equal((await t.call('GET', '/account/devices', undefined, laptop.accessToken)).statusCode, 401);
+    assert.equal((await t.call('GET', '/account/devices', undefined, phone.accessToken)).statusCode, 200);
+    assert.equal((await act(`/admin/v1/accounts/${a.id}/devices/${laptopId}/sign-out`)).statusCode, 404, 'already out');
+    assert.equal((await act(`/admin/v1/accounts/${a.id}/sign-out-all`)).statusCode, 204);
+    assert.equal((await t.call('GET', '/account/devices', undefined, phone.accessToken)).statusCode, 401);
+
+    // A verified account needs no code; a new one gets a fresh code in its own mood.
+    assert.equal((await act(`/admin/v1/accounts/${a.id}/verification-code`)).statusCode, 409);
+    await t.call('POST', '/auth/register', { email: 'sam@example.com', password: 'correct horse' });
+    const sam = (await act('/admin/v1/accounts/lookup', { email: 'sam@example.com', staffId: 's1' })).json();
+    assert.equal(sam.verified, false);
+    const first = await t.codeFor('sam@example.com');
+    assert.equal((await act(`/admin/v1/accounts/${sam.id}/verification-code`)).statusCode, 204);
+    const second = await t.codeFor('sam@example.com');
+    assert.ok(second && second !== first, 'a new code was emailed');
+    assert.equal((await t.call('POST', '/auth/verify', { email: 'sam@example.com', code: second })).statusCode, 200);
+
+    // Deletion on request: 30 days, the same as the person's own, and it can be stopped.
+    const del = (await act(`/admin/v1/accounts/${a.id}/delete`)).json();
+    assert.equal(Math.round((Date.parse(del.deleteAt) - Date.now()) / 86_400_000), 30);
+    assert.equal(
+      (await act('/admin/v1/accounts/lookup', { email: 'alex@example.com', staffId: 's1' })).json().deleteAt,
+      del.deleteAt,
+    );
+    assert.equal((await act(`/admin/v1/accounts/${a.id}/keep`)).statusCode, 204);
+    assert.equal(
+      (await act('/admin/v1/accounts/lookup', { email: 'alex@example.com', staffId: 's1' })).json().deleteAt,
+      null,
+    );
+    assert.equal((await act('/admin/v1/accounts/not-a-uuid/keep')).statusCode, 404);
+    assert.equal((await act(`/admin/v1/accounts/${crypto.randomUUID()}/keep`)).statusCode, 404);
+  } finally {
+    await t.close();
+  }
+});
+
+test('membership: free from joining, then paid or read-only; off until the free months are set', () => {
+  const joined = new Date('2026-01-10T12:00:00Z'),
+    at = (iso: string) => new Date(iso);
+  assert.deepEqual(membershipOf(at('2030-01-01T00:00:00Z'), joined, null, null), {
+    status: 'off',
+    freeUntil: null,
+    paidUntil: null,
+    canAdd: true,
+  });
+  assert.equal(membershipOf(at('2026-03-01T00:00:00Z'), joined, 3, null).status, 'trial');
+  assert.equal(membershipOf(at('2026-04-05T00:00:00Z'), joined, 3, null).status, 'ending', 'the last 7 days');
+  const ended = membershipOf(at('2026-04-11T00:00:00Z'), joined, 3, null);
+  assert.deepEqual([ended.status, ended.canAdd], ['ended', false]);
+  const paid = { until: at('2026-05-10T12:00:00Z'), willRenew: true, store: 'app_store', product: 'wm_monthly' };
+  assert.equal(membershipOf(at('2026-04-20T00:00:00Z'), joined, 3, paid).status, 'member');
+  assert.equal(membershipOf(at('2026-04-20T00:00:00Z'), joined, 3, { ...paid, willRenew: false }).status, 'cancelled');
+  assert.equal(
+    membershipOf(at('2026-05-11T00:00:00Z'), joined, 3, { ...paid, willRenew: false }).canAdd,
+    false,
+    'paid time over',
+  );
+});
+
+test('membership: the server asks RevenueCat itself, after a purchase or a signed webhook', async () => {
+  const asked: string[] = [];
+  let entitlement: object | null = null;
+  const fakeRevenueCat = (async (url: string, init: RequestInit) => {
+    asked.push(url);
+    assert.equal((init.headers as Record<string, string>).authorization, 'Bearer sk_test');
+    const sub = { expires_date: '2099-01-01T00:00:00Z', unsubscribe_detected_at: null, store: 'app_store' };
+    return new Response(
+      JSON.stringify({
+        subscriber: { entitlements: entitlement ? { member: entitlement } : {}, subscriptions: { wm_monthly: sub } },
+      }),
+    );
+  }) as typeof fetch;
+  const t = await fresh(
+    { freeMonths: 3, revenueCat: { secretKey: 'sk_test', webhookAuth: 'hook-secret' } },
+    fakeRevenueCat,
+  );
+  try {
+    const { accessToken } = await t.register();
+    let m = (await t.call('GET', '/account/membership', undefined, accessToken)).json();
+    assert.equal(m.status, 'trial');
+    assert.equal(m.canAdd, true);
+    assert.match(m.appUserId, /^[0-9a-f-]{36}$/);
+
+    // The free months are over: read-only.
+    await t.db.query("UPDATE users SET created_at = now() - interval '4 months'");
+    m = (await t.call('GET', '/account/membership', undefined, accessToken)).json();
+    assert.deepEqual([m.status, m.canAdd], ['ended', false]);
+
+    // A purchase on the phone: the phone asks for a check, the server asks RevenueCat.
+    entitlement = { expires_date: '2099-01-01T00:00:00Z', product_identifier: 'wm_monthly' };
+    m = (await t.call('POST', '/account/membership/refresh', undefined, accessToken)).json();
+    assert.deepEqual([m.status, m.canAdd], ['member', true]);
+    assert.ok(asked.at(-1)!.endsWith('/v1/subscribers/' + m.appUserId));
+
+    // The webhook: refused without its header value; with it, the named person is checked again.
+    const hook = (auth: string, event: object) =>
+      t.app.inject({
+        method: 'POST',
+        url: '/webhooks/revenuecat',
+        headers: { authorization: auth },
+        payload: { event },
+      });
+    entitlement = null;
+    assert.equal((await hook('wrong', { app_user_id: m.appUserId })).statusCode, 401);
+    assert.equal(
+      (await t.call('GET', '/account/membership', undefined, accessToken)).json().status,
+      'member',
+      'unchanged',
+    );
+    assert.equal((await hook('hook-secret', { type: 'EXPIRATION', app_user_id: m.appUserId })).statusCode, 200);
+    assert.equal((await t.call('GET', '/account/membership', undefined, accessToken)).json().status, 'ended');
+    const before = asked.length;
+    assert.equal((await hook('hook-secret', { app_user_id: '$RCAnonymousID:abc' })).statusCode, 200);
+    assert.equal(asked.length, before, 'anonymous ids are not looked up');
   } finally {
     await t.close();
   }

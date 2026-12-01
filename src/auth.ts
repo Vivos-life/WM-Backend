@@ -101,20 +101,23 @@ const deleteBody = {
   properties: { password },
 } as const;
 
-export function authRoutes(app: FastifyInstance, repo: Repo, cfg: Config, mail: Mailer) {
-  // Tight limits on the routes a password guesser would use.
-  const limited = { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } };
-
-  // A fresh 6-digit code for the purpose, emailed after the reply (so its timing reveals nothing). A new one replaces the last.
-  // The email is in the account's mood (null: the default).
-  async function sendCode(req: FastifyRequest, userId: string, to: string, purpose: CodePurpose, mood: string | null) {
+/** A fresh 6-digit code for the purpose, emailed after the reply (so its timing reveals nothing). A new one replaces the
+ *  last. The email is in the account's mood (null: the default). Also used by the admin panel's account help (src/admin.ts). */
+export const codeSender =
+  (repo: Repo, cfg: Config, mail: Mailer) =>
+  async (req: FastifyRequest, userId: string, to: string, purpose: CodePurpose, mood: string | null) => {
     const code = String(randomInt(0, 1_000_000)).padStart(6, '0'),
       minutes = Math.round(cfg.resetMs / 60_000);
     await repo.putCode(userId, purpose, sha256(code), new Date(Date.now() + cfg.resetMs));
     mail({ to, ...codeMail(purpose, code, minutes, mood) }).catch((e: Error) =>
       req.log.error({ err: e.message }, purpose + ' email failed'),
     );
-  }
+  };
+
+export function authRoutes(app: FastifyInstance, repo: Repo, cfg: Config, mail: Mailer) {
+  // Tight limits on the routes a password guesser would use.
+  const limited = { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } };
+  const sendCode = codeSender(repo, cfg, mail);
 
   app.post<{ Body: Creds }>('/auth/register', { ...limited, schema: { body: credentials } }, async (req, reply) => {
     const id = await repo.createUser(normEmail(req.body.email), await hash(req.body.password));

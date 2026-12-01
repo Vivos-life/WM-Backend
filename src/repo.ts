@@ -195,6 +195,9 @@ export function createRepo(db: Db, keys: Keys) {
         })),
       );
     },
+    /** Signs out every one of the user's devices (account help). */
+    endAllFamilies: (userId: string) =>
+      db.query('UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL', [userId]),
     /** Signs out one of the user's devices. false if it isn't theirs or is already signed out. */
     async endFamily(userId: string, family: string): Promise<boolean> {
       const r = await db.query(
@@ -369,6 +372,56 @@ export function createRepo(db: Db, keys: Keys) {
       return (await db.query('DELETE FROM support_access WHERE until <= now()')).rowCount ?? 0;
     },
 
+    /** An account as account help shows it (src/admin.ts), or null. */
+    async accountOf(userId: string): Promise<{
+      email: string;
+      mood: string | null;
+      createdAt: Date;
+      verified: boolean;
+      deleteAt: Date | null;
+    } | null> {
+      const { rows } = await db.query<{
+        email: Buffer;
+        mood: string | null;
+        created_at: Date;
+        verified: boolean;
+        delete_at: Date | null;
+      }>('SELECT email, mood, created_at, verified_at IS NOT NULL AS verified, delete_at FROM users WHERE id = $1', [
+        userId,
+      ]);
+      const r = rows[0];
+      return r
+        ? {
+            email: await unlockText(userId, 'email', r.email),
+            mood: r.mood,
+            createdAt: r.created_at,
+            verified: r.verified,
+            deleteAt: r.delete_at,
+          }
+        : null;
+    },
+    // ---- Membership: paid state as RevenueCat last reported it (src/membership.ts).
+    async paidOf(
+      userId: string,
+    ): Promise<{ until: Date | null; willRenew: boolean; store: string | null; product: string | null } | null> {
+      const { rows } = await db.query<{
+        paid_until: Date | null;
+        will_renew: boolean;
+        store: string | null;
+        product: string | null;
+      }>('SELECT paid_until, will_renew, store, product FROM memberships WHERE user_id = $1', [userId]);
+      const r = rows[0];
+      return r ? { until: r.paid_until, willRenew: r.will_renew, store: r.store, product: r.product } : null;
+    },
+    setPaid: (
+      userId: string,
+      p: { until: Date | null; willRenew: boolean; store: string | null; product: string | null },
+    ) =>
+      db.query(
+        `INSERT INTO memberships (user_id, paid_until, will_renew, store, product) VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (user_id) DO UPDATE SET paid_until = $2, will_renew = $3, store = $4, product = $5, checked_at = now()`,
+        [userId, p.until, p.willRenew, p.store, p.product],
+      ),
     /** Where and how to email an account: its address and mood. */
     async contactOf(userId: string): Promise<{ email: string; mood: string | null } | null> {
       const { rows } = await db.query<{ email: Buffer; mood: string | null }>(

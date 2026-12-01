@@ -25,7 +25,7 @@ export function testKeyFile() {
 }
 process.env.MASTER_KEY_FILE = testKeyFile();
 
-export async function fresh(over: Partial<Config> = {}) {
+export async function fresh(over: Partial<Config> = {}, fetcher?: typeof fetch) {
   const cfg = { ...loadConfig('test'), ...over };
   const db = connect(cfg.databaseUrl);
   await db.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public');
@@ -39,6 +39,7 @@ export async function fresh(over: Partial<Config> = {}) {
       sent.push(m);
     },
     photos,
+    fetcher,
   );
   app.log.level = 'silent';
   const close = async () => {

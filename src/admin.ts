@@ -3,9 +3,10 @@
 // (ADMIN_SIGNING_SECRET), is under 5 minutes old and is never seen twice; anything else is refused before a route runs.
 // In production nginx also keeps /admin/ off the internet: the panel calls this app on the same server.
 import crypto from 'node:crypto';
-import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { normEmail } from './auth.ts';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { codeSender, DELETE_DAYS, normEmail } from './auth.ts';
 import { ACK_DAYS } from './complaints.ts';
+import { membershipOf } from './membership.ts';
 import type { Config } from './config.ts';
 import { complaintReplyMail, type Mailer } from './mail.ts';
 import type { Repo } from './repo.ts';
@@ -111,5 +112,94 @@ export const adminRoutes = (repo: Repo, cfg: Config, mail: Mailer) => async (app
     if (!found) return reply.code(404).send({ error: 'no_access' });
     req.log.info({ staffId }, 'support access view');
     return { email, until: iso(found.until), copy: JSON.parse(found.copy) };
+  });
+
+  // ---- Account help: find an account by email, see it and its devices, and act on the person's behalf. Every action
+  // names who did it (staffId) in this log; the panel's own audit log holds the rest.
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+  const sendCode = codeSender(repo, cfg, mail);
+  const accountView = async (id: string) => {
+    const a = await repo.accountOf(id);
+    if (!a) return null;
+    const devices = await repo.devicesOf(id, Buffer.alloc(0));
+    return {
+      id,
+      email: a.email,
+      createdAt: iso(a.createdAt),
+      verified: a.verified,
+      deleteAt: a.deleteAt ? iso(a.deleteAt) : null,
+      devices: devices.map((d) => ({ id: d.id, name: d.name, lastUsed: iso(d.lastUsed) })),
+      // Membership state, as the phone sees it (src/membership.ts).
+      membership: (({ status, freeUntil, paidUntil }) => ({
+        status,
+        freeUntil: freeUntil && iso(freeUntil),
+        paidUntil: paidUntil && iso(paidUntil),
+      }))(membershipOf(new Date(), a.createdAt, cfg.freeMonths, await repo.paidOf(id))),
+    };
+  };
+  /** The account in the path and the staff member in the body, or a refusal already sent. */
+  const target = async (req: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply) => {
+    const staffId = staffIdOf(json(req));
+    if (!staffId) return void reply.code(400).send({ error: 'invalid' });
+    const account = UUID.test(req.params.id) ? await repo.accountOf(req.params.id) : null;
+    if (!account) return void reply.code(404).send({ error: 'not_found' });
+    return { id: req.params.id, staffId, account };
+  };
+
+  app.post('/admin/v1/accounts/lookup', async (req, reply) => {
+    const b = json(req),
+      email = typeof b?.email === 'string' ? normEmail(b.email) : '';
+    if (!staffIdOf(b) || !email || email.length > 320) return reply.code(400).send({ error: 'invalid' });
+    const u = await repo.userByEmail(email);
+    const view = u && (await accountView(u.id));
+    return view ?? reply.code(404).send({ error: 'not_found' });
+  });
+
+  app.post<{ Params: { id: string; device: string } }>(
+    '/admin/v1/accounts/:id/devices/:device/sign-out',
+    async (req, reply) => {
+      const t = await target(req, reply);
+      if (!t) return;
+      if (!UUID.test(req.params.device) || !(await repo.endFamily(t.id, req.params.device))) {
+        return reply.code(404).send({ error: 'not_found' });
+      }
+      req.log.info({ staffId: t.staffId }, 'account help: device signed out');
+      return reply.code(204).send();
+    },
+  );
+
+  app.post<{ Params: { id: string } }>('/admin/v1/accounts/:id/sign-out-all', async (req, reply) => {
+    const t = await target(req, reply);
+    if (!t) return;
+    await repo.endAllFamilies(t.id);
+    req.log.info({ staffId: t.staffId }, 'account help: every device signed out');
+    return reply.code(204).send();
+  });
+
+  // A new email code for someone whose first one never arrived or ran out. Only before the email is confirmed.
+  app.post<{ Params: { id: string } }>('/admin/v1/accounts/:id/verification-code', async (req, reply) => {
+    const t = await target(req, reply);
+    if (!t) return;
+    if (t.account.verified) return reply.code(409).send({ error: 'already_verified' });
+    await sendCode(req, t.id, t.account.email, 'verify', t.account.mood);
+    req.log.info({ staffId: t.staffId }, 'account help: verification code sent');
+    return reply.code(204).send();
+  });
+
+  // Deletion asked for outside the app (by email to support): the same 30 days the person gets, which they can still stop.
+  app.post<{ Params: { id: string } }>('/admin/v1/accounts/:id/delete', async (req, reply) => {
+    const t = await target(req, reply);
+    if (!t) return;
+    const at = await repo.scheduleDelete(t.id, DELETE_DAYS);
+    req.log.info({ staffId: t.staffId }, 'account help: deletion scheduled');
+    return { deleteAt: iso(at!) };
+  });
+
+  app.post<{ Params: { id: string } }>('/admin/v1/accounts/:id/keep', async (req, reply) => {
+    const t = await target(req, reply);
+    if (!t) return;
+    await repo.scheduleDelete(t.id, null);
+    req.log.info({ staffId: t.staffId }, 'account help: deletion cancelled');
+    return reply.code(204).send();
   });
 };

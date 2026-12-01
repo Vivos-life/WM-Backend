@@ -32,6 +32,16 @@ const adminSecret = () => {
   return b;
 };
 
+/** RevenueCat (paid membership): its secret API key and the webhook's Authorization header value; null when not set up. */
+const revenueCat = () => {
+  const secretKey = process.env.REVENUECAT_SECRET_KEY,
+    webhookAuth = process.env.REVENUECAT_WEBHOOK_AUTH;
+  if (!secretKey && !webhookAuth) return null;
+  if (!secretKey || !webhookAuth)
+    throw new Error('Set both REVENUECAT_SECRET_KEY and REVENUECAT_WEBHOOK_AUTH, or neither');
+  return { secretKey, webhookAuth };
+};
+
 export function loadConfig(env: 'app' | 'test' = 'app') {
   return {
     databaseUrl: need(env === 'test' ? 'TEST_DATABASE_URL' : 'DATABASE_URL'),
@@ -46,6 +56,9 @@ export function loadConfig(env: 'app' | 'test' = 'app') {
     mailFrom: need('MAIL_FROM'),
     complaintsTo: need('COMPLAINTS_TO'),
     adminSecret: adminSecret(),
+    revenueCat: revenueCat(),
+    // The free period from joining, in months; empty: membership isn't switched on, everyone can add.
+    freeMonths: process.env.MEMBERSHIP_FREE_MONTHS ? int('MEMBERSHIP_FREE_MONTHS', 1) : null,
     resetMs: int('RESET_CODE_MINUTES', 15) * 60_000,
     accessMs: int('ACCESS_TOKEN_MINUTES', 15) * 60_000,
     refreshMs: int('REFRESH_TOKEN_DAYS', 30) * 86_400_000,
