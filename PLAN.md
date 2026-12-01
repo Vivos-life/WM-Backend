@@ -28,7 +28,7 @@ for a decision).
 | 6 | Deployment and backups | blocked |
 | 7 | Encryption at rest | done; the dev database sealed 1 Dec 2026 |
 | 8 | Server for the held-back screens | open (devices and complaints built; notifications open) |
-| 9 | Membership and billing | blocked |
+| 9 | Membership and billing | open (RevenueCat; needs the development build) |
 | 10 | After the phone app | open |
 | 11 | Admin routes for the central Vivos panel | open |
 
@@ -89,9 +89,9 @@ emails it to `COMPLAINTS_TO`; `GET /complaints` lists the person's own, newest f
 the admin panel writes them). Download your data and Move to a new phone need nothing
 here: the phone holds the household, and signing in moves it.
 
-### 9. Membership and billing: blocked
+### 9. Membership and billing: open
 
-Six months free once, two-tap cancel, read-only after it ends (handoff). **Waits for:** the billing provider.
+Six months free once, two-tap cancel, read-only after it ends (handoff; three or six months is an owner decision). Billing is RevenueCat (`../AGENTS.md`): store purchases on the phone, membership state on the server from its webhooks.
 
 ### 10. After the phone app: open
 
@@ -103,4 +103,4 @@ monitoring; CI (the owner's call: none yet).
 Decided (28 Nov 2026, `../AGENTS.md` Admin): staff sign-in and roles, separate from people's accounts; complaints (list, reply,
 which emails the person and fills `replies`, close); support access (a read-only plan while the person's 24 hour consent is on);
 account help (find by email, devices, sessions, deletion, verification code); membership state (with phase 9); an audit log of
-every admin action. **Waits for:** how the central panel signs staff in and calls this backend (`../PLAN.md`).
+every admin action. The panel is `../admin/` (central, confirmed 1 Dec 2026); it signs staff in and calls this backend with signed requests (`../admin/AGENTS.md`). Built there (1 Dec 2026): the app registry, signed calls and the support contract this backend must implement for complaints (`../admin/server/src/modules/support/contract.ts`: `/admin/v1/support/tickets`, list, one, reply, close; the request signature recipe in `../admin/server/src/lib/signing.ts`).
