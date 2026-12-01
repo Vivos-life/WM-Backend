@@ -1,4 +1,5 @@
 import test from 'node:test';
+import crypto from 'node:crypto';
 import assert from 'node:assert/strict';
 import { fresh } from './helpers.ts';
 import { migrate } from '../src/db.ts';
@@ -530,6 +531,256 @@ test('complaints: signed in only, saved with a reference, emailed to COMPLAINTS_
     const sam = (await t.register('sam@example.com')).accessToken;
     assert.deepEqual((await t.call('GET', '/complaints', undefined, sam)).json().complaints, []);
     assert.equal((await t.call('GET', '/complaints')).statusCode, 401);
+  } finally {
+    await t.close();
+  }
+});
+
+// The central admin panel's calls (src/admin.ts), signed exactly as ../admin/server/src/lib/signing.ts does.
+const ADMIN_SECRET = crypto.randomBytes(32);
+function adminCall(
+  t: Awaited<ReturnType<typeof fresh>>,
+  method: 'GET' | 'POST',
+  url: string,
+  body?: object,
+  over: { secret?: Buffer; age?: number; id?: string } = {},
+) {
+  const payload = body === undefined ? '' : JSON.stringify(body);
+  const id = over.id ?? crypto.randomUUID(),
+    ts = String(Math.floor(Date.now() / 1000) - (over.age ?? 0));
+  const mac = crypto
+    .createHmac('sha256', over.secret ?? ADMIN_SECRET)
+    .update(`${id}.${ts}.${method} ${url}.${payload}`)
+    .digest('base64');
+  return t.app.inject({
+    method,
+    url,
+    payload: payload || undefined,
+    headers: {
+      'vivos-id': id,
+      'vivos-timestamp': ts,
+      'vivos-signature': 'v1,' + mac,
+      ...(payload && { 'content-type': 'application/json' }),
+    },
+  });
+}
+
+test('admin: without ADMIN_SIGNING_SECRET the support routes do not exist', async () => {
+  const t = await fresh();
+  try {
+    assert.equal((await adminCall(t, 'GET', '/admin/v1/support/tickets?status=open')).statusCode, 404);
+  } finally {
+    await t.close();
+  }
+});
+
+test('admin: only fresh, correctly signed, never repeated requests get through', async () => {
+  const t = await fresh({ adminSecret: ADMIN_SECRET });
+  try {
+    const url = '/admin/v1/support/tickets?status=open';
+    assert.equal((await t.app.inject({ method: 'GET', url })).statusCode, 401, 'unsigned');
+    assert.equal(
+      (await adminCall(t, 'GET', url, undefined, { secret: crypto.randomBytes(32) })).statusCode,
+      401,
+      'wrong secret',
+    );
+    assert.equal((await adminCall(t, 'GET', url, undefined, { age: 301 })).statusCode, 401, 'too old');
+    assert.equal((await adminCall(t, 'GET', url, undefined, { age: -301 })).statusCode, 401, 'from the future');
+    assert.equal((await adminCall(t, 'GET', url, undefined, { id: 'once' })).statusCode, 200);
+    assert.equal((await adminCall(t, 'GET', url, undefined, { id: 'once' })).statusCode, 401, 'replayed');
+    // The signature covers the path and body: one signed for another request is refused.
+    const signed = await adminCall(t, 'GET', url);
+    assert.equal(signed.statusCode, 200);
+    const id = crypto.randomUUID(),
+      ts = String(Math.floor(Date.now() / 1000));
+    const mac = crypto.createHmac('sha256', ADMIN_SECRET).update(`${id}.${ts}.GET ${url}.`).digest('base64');
+    const moved = await t.app.inject({
+      method: 'GET',
+      url: '/admin/v1/support/tickets?status=closed',
+      headers: { 'vivos-id': id, 'vivos-timestamp': ts, 'vivos-signature': 'v1,' + mac },
+    });
+    assert.equal(moved.statusCode, 401, 'signed for another path');
+  } finally {
+    await t.close();
+  }
+});
+
+test('admin: complaints as tickets; a reply is sealed, shown on the phone and emailed; closing stops replies', async () => {
+  const t = await fresh({ adminSecret: ADMIN_SECRET });
+  try {
+    const { accessToken } = await t.register();
+    await t.call('PUT', '/account/mood', { mood: 'evergreen' }, accessToken);
+    const { ref } = (await t.call('POST', '/complaints', { text: 'You kept my old address.' }, accessToken)).json();
+
+    let list = (await adminCall(t, 'GET', '/admin/v1/support/tickets?status=open')).json().tickets;
+    assert.equal(list.length, 1);
+    assert.equal(list[0].ref, ref);
+    assert.equal(list[0].status, 'open');
+    assert.equal(list[0].replies, 0);
+    assert.equal((Date.parse(list[0].dueBy) - Date.parse(list[0].receivedAt)) / 86_400_000, 30);
+    assert.ok(!JSON.stringify(list).includes('address'), 'the list carries no words');
+
+    const one = (await adminCall(t, 'GET', `/admin/v1/support/tickets/${ref}`)).json();
+    assert.equal(one.text, 'You kept my old address.');
+    assert.equal(one.email, 'alex@example.com');
+    assert.deepEqual(one.replies, []);
+    assert.equal((await adminCall(t, 'GET', '/admin/v1/support/tickets/WM-00000000')).statusCode, 404);
+
+    assert.equal(
+      (await adminCall(t, 'POST', `/admin/v1/support/tickets/${ref}/replies`, { text: '  ', staffId: 's1' }))
+        .statusCode,
+      400,
+    );
+    assert.equal(
+      (await adminCall(t, 'POST', `/admin/v1/support/tickets/${ref}/replies`, { text: 'Hi' })).statusCode,
+      400,
+    );
+    const r = await adminCall(t, 'POST', `/admin/v1/support/tickets/${ref}/replies`, {
+      text: ' Fixed it, sorry. ',
+      staffId: 's1',
+    });
+    assert.equal(r.statusCode, 201);
+    assert.equal(r.json().text, 'Fixed it, sorry.');
+    assert.equal(r.json().staffId, 's1');
+    assert.equal(
+      (await adminCall(t, 'POST', '/admin/v1/support/tickets/WM-00000000/replies', { text: 'x', staffId: 's1' }))
+        .statusCode,
+      404,
+    );
+
+    const sealed = (await t.db.query<{ body: Buffer }>('SELECT body FROM complaint_replies')).rows;
+    assert.equal(sealed.length, 1);
+    assert.ok(!sealed[0].body.includes('Fixed'), 'reply sealed at rest');
+
+    await new Promise((res) => setImmediate(res));
+    const m = t.sent.findLast((x) => x.to === 'alex@example.com')!;
+    assert.equal(m.subject, `A reply to your complaint ${ref}`);
+    assert.ok(!m.text.includes('Fixed') && !m.html!.includes('Fixed'), 'the reply stays in the app');
+    assert.ok(m.html!.includes(tokens.moods.evergreen['--bg']), "in the person's mood");
+
+    const mine = (await t.call('GET', '/complaints', undefined, accessToken)).json().complaints;
+    assert.deepEqual(
+      mine[0].replies.map((x: { text: string }) => x.text),
+      ['Fixed it, sorry.'],
+    );
+    assert.equal((await adminCall(t, 'GET', `/admin/v1/support/tickets/${ref}`)).json().replies[0].staffId, 's1');
+
+    assert.equal(
+      (await adminCall(t, 'POST', `/admin/v1/support/tickets/${ref}/close`, {})).statusCode,
+      400,
+      'who closed it',
+    );
+    assert.equal(
+      (await adminCall(t, 'POST', `/admin/v1/support/tickets/${ref}/close`, { staffId: 's1' })).statusCode,
+      204,
+    );
+    assert.equal(
+      (await adminCall(t, 'POST', `/admin/v1/support/tickets/${ref}/close`, { staffId: 's1' })).statusCode,
+      204,
+      'again: no change',
+    );
+    assert.equal(
+      (await adminCall(t, 'POST', '/admin/v1/support/tickets/WM-00000000/close', { staffId: 's1' })).statusCode,
+      404,
+    );
+    assert.equal(
+      (await adminCall(t, 'POST', `/admin/v1/support/tickets/${ref}/replies`, { text: 'More', staffId: 's1' }))
+        .statusCode,
+      409,
+    );
+    assert.deepEqual((await adminCall(t, 'GET', '/admin/v1/support/tickets?status=open')).json().tickets, []);
+    list = (await adminCall(t, 'GET', '/admin/v1/support/tickets?status=closed')).json().tickets;
+    assert.deepEqual([list[0].ref, list[0].status, list[0].replies], [ref, 'closed', 1]);
+  } finally {
+    await t.close();
+  }
+});
+
+const COPY = {
+  name: 'Alex',
+  day: '2 December 2026',
+  sections: [
+    {
+      title: 'You',
+      blocks: [
+        {
+          head: 'About you',
+          rows: [
+            { l: 'Name', v: 'Alex Morgan' },
+            { l: 'Born', v: '1980', sub: '46' },
+          ],
+        },
+      ],
+    },
+  ],
+};
+
+test('support access: the phone turns it on with a readable copy for 24 hours, sealed, and off again', async () => {
+  const t = await fresh();
+  try {
+    const { accessToken } = await t.register();
+    assert.equal((await t.call('PUT', '/account/support-access', { copy: COPY })).statusCode, 401);
+    assert.deepEqual((await t.call('GET', '/account/support-access', undefined, accessToken)).json(), { until: null });
+    assert.equal(
+      (await t.call('PUT', '/account/support-access', { copy: { ...COPY, extra: 1 } }, accessToken)).statusCode,
+      400,
+    );
+    assert.equal(
+      (await t.call('PUT', '/account/support-access', { copy: { ...COPY, name: 'x'.repeat(201) } }, accessToken))
+        .statusCode,
+      400,
+    );
+    const on = await t.call('PUT', '/account/support-access', { copy: COPY }, accessToken);
+    assert.equal(on.statusCode, 200);
+    const hours = (Date.parse(on.json().until) - Date.now()) / 3_600_000;
+    assert.ok(hours > 23.9 && hours <= 24, 'the server sets 24 hours');
+    assert.equal(
+      (await t.call('GET', '/account/support-access', undefined, accessToken)).json().until,
+      on.json().until,
+    );
+    const stored = (await t.db.query<{ copy: Buffer }>('SELECT copy FROM support_access')).rows;
+    assert.ok(stored.length === 1 && !stored[0].copy.includes('Morgan'), 'sealed at rest');
+    assert.equal((await t.call('DELETE', '/account/support-access', undefined, accessToken)).statusCode, 204);
+    assert.deepEqual((await t.call('GET', '/account/support-access', undefined, accessToken)).json(), { until: null });
+    assert.equal((await t.db.query('SELECT 1 FROM support_access')).rowCount, 0, 'the copy is deleted');
+  } finally {
+    await t.close();
+  }
+});
+
+test('support access: staff see the copy only while it is on, by email, and every view is kept', async () => {
+  const t = await fresh({ adminSecret: ADMIN_SECRET });
+  try {
+    const { accessToken } = await t.register();
+    await t.register('sam@example.com');
+    const look = (email: string, staffId = 's1') =>
+      adminCall(t, 'POST', '/admin/v1/support/access', { email, staffId });
+    const off = await look('alex@example.com');
+    assert.equal(off.statusCode, 404);
+    assert.equal((await look('nobody@example.com')).body, off.body, 'no account looks the same as access off');
+    assert.equal(
+      (await adminCall(t, 'POST', '/admin/v1/support/access', { email: 'alex@example.com' })).statusCode,
+      400,
+    );
+
+    await t.call('PUT', '/account/support-access', { copy: COPY }, accessToken);
+    const seen = await look('  Alex@Example.com ');
+    assert.equal(seen.statusCode, 200);
+    assert.equal(seen.json().email, 'alex@example.com');
+    assert.deepEqual(seen.json().copy, COPY);
+    assert.equal((await look('sam@example.com')).statusCode, 404, "someone else's access is their own");
+    const views = (await t.db.query<{ staff_id: string }>('SELECT staff_id FROM support_views')).rows;
+    assert.deepEqual(
+      views.map((v) => v.staff_id),
+      ['s1'],
+    );
+
+    // Past its 24 hours: refused at once, and the hourly purge deletes it.
+    await t.db.query("UPDATE support_access SET until = now() - interval '1 second'");
+    assert.equal((await look('alex@example.com')).statusCode, 404);
+    const repo = createRepo(t.db, t.cfg.keys);
+    assert.equal(await repo.purgeSupportAccess(), 1);
+    assert.equal((await t.db.query('SELECT 1 FROM support_access')).rowCount, 0);
   } finally {
     await t.close();
   }

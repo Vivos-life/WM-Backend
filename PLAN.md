@@ -30,7 +30,7 @@ for a decision).
 | 8 | Server for the held-back screens | open (devices and complaints built; notifications open) |
 | 9 | Membership and billing | open (RevenueCat; needs the development build) |
 | 10 | After the phone app | open |
-| 11 | Admin routes for the central Vivos panel | open |
+| 11 | Admin routes for the central Vivos panel | complaints and support access built (test sections Complaint replies, Support access); account help, membership open |
 
 ### 1. Accounts and sessions: done
 
@@ -65,7 +65,8 @@ bucket (EU jurisdiction). `npm run r2:check` tries the real bucket. A replaced p
 
 To build: the VPS (process manager, HTTPS, Postgres, migrations on start as now), backups to Cloudflare, removal of a deleted
 account from backups within 35 days (the privacy notice promises it). Done when the app on a phone off the laptop's Wi-Fi signs
-in, syncs and restores from a backup. **Waits for:** the VPS and the live email sender.
+in, syncs and restores from a backup. nginx keeps `/admin/` off the internet: the admin panel calls this app on the same
+server (`src/admin.ts`). **Waits for:** the VPS and the live email sender.
 
 ### 7. Encryption at rest: done
 
@@ -85,8 +86,8 @@ What the phone's held-back screens still need (see `../mobile/PLAN.md`): emails 
 
 Built: signed-in devices (`GET /account/devices`, `DELETE /account/devices/:id`; a device is a session family, named at
 sign-in, last used at its latest refresh); complaints (`src/complaints.ts`: `POST /complaints` saves one with a reference and
-emails it to `COMPLAINTS_TO`; `GET /complaints` lists the person's own, newest first, each with `replies`, always empty until
-the admin panel writes them). Download your data and Move to a new phone need nothing
+emails it to `COMPLAINTS_TO`; `GET /complaints` lists the person's own, newest first, each with the team's `replies` from
+the admin panel, phase 11). Download your data and Move to a new phone need nothing
 here: the phone holds the household, and signing in moves it.
 
 ### 9. Membership and billing: open
@@ -98,9 +99,21 @@ Six months free once, two-tap cancel, read-only after it ends (handoff; three or
 Data shared with the other Vivos apps through APIs each app builds as needed; Ask What Matters (an AI provider, opt-in);
 monitoring; CI (the owner's call: none yet).
 
-### 11. Admin routes for the central Vivos panel: open
+### 11. Admin routes for the central Vivos panel: complaints built
 
 Decided (28 Nov 2026, `../AGENTS.md` Admin): staff sign-in and roles, separate from people's accounts; complaints (list, reply,
 which emails the person and fills `replies`, close); support access (a read-only plan while the person's 24 hour consent is on);
 account help (find by email, devices, sessions, deletion, verification code); membership state (with phase 9); an audit log of
 every admin action. The panel is `../admin/` (central, confirmed 1 Dec 2026); it signs staff in and calls this backend with signed requests (`../admin/AGENTS.md`). Built there (1 Dec 2026): the app registry, signed calls and the support contract this backend must implement for complaints (`../admin/server/src/modules/support/contract.ts`: `/admin/v1/support/tickets`, list, one, reply, close; the request signature recipe in `../admin/server/src/lib/signing.ts`).
+
+Built (2 Dec 2026): complaints as the admin's support tickets, `src/admin.ts` (`/admin/v1/support/tickets`: list by open or
+closed, one with the person's words and email, reply, close). Each request is checked against the panel's signature with
+`ADMIN_SIGNING_SECRET`, refused when over 5 minutes old or already seen (`admin_requests`), and the routes don't exist without
+the secret. Replies are sealed like complaints (migration 008), shown on the phone, and the person is emailed in their mood
+that there is one (the reply itself stays in the app). Checked against the real admin panel's calls.
+
+Support access (2 Dec 2026, `src/support.ts`, migration 009): turning on Let support see my plan sends the phone's readable
+copy (Download your data's), kept sealed for 24 hours by the server's clock; off deletes it, and the hourly purge removes
+expired ones. The panel asks `POST /admin/v1/support/access` by email: the copy while it lasts, else one 404 for no account
+and access off; each view is kept in `support_views`. Next here: account help and membership state, each with the panel's
+screen.

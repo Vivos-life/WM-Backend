@@ -213,15 +213,169 @@ export function createRepo(db: Db, keys: Keys) {
       );
       return rows[0].created_at;
     },
-    /** The user's complaints, newest first. */
-    async complaintsOf(userId: string): Promise<{ ref: string; body: string; at: Date }[]> {
-      const { rows } = await db.query<{ ref: string; body: Buffer; created_at: Date }>(
-        'SELECT ref, body, created_at FROM complaints WHERE user_id = $1 ORDER BY created_at DESC',
+    /** The user's complaints, newest first, each with the team's replies, oldest first. */
+    async complaintsOf(
+      userId: string,
+    ): Promise<{ ref: string; body: string; at: Date; replies: { at: Date; body: string }[] }[]> {
+      const { rows } = await db.query<{ id: string; ref: string; body: Buffer; created_at: Date }>(
+        'SELECT id, ref, body, created_at FROM complaints WHERE user_id = $1 ORDER BY created_at DESC',
         [userId],
       );
+      const replies = (
+        await db.query<{ complaint_id: string; body: Buffer; created_at: Date }>(
+          `SELECT r.complaint_id, r.body, r.created_at FROM complaint_replies r JOIN complaints c ON c.id = r.complaint_id
+           WHERE c.user_id = $1 ORDER BY r.created_at`,
+          [userId],
+        )
+      ).rows;
       return Promise.all(
-        rows.map(async (r) => ({ ref: r.ref, body: await unlockText(userId, 'complaint', r.body), at: r.created_at })),
+        rows.map(async (r) => ({
+          ref: r.ref,
+          body: await unlockText(userId, 'complaint', r.body),
+          at: r.created_at,
+          replies: await Promise.all(
+            replies
+              .filter((x) => x.complaint_id === r.id)
+              .map(async (x) => ({ at: x.created_at, body: await unlockText(userId, 'complaint-reply', x.body) })),
+          ),
+        })),
       );
+    },
+
+    // ---- Complaints, for the central admin panel (src/admin.ts). Every account's, so only signed admin requests reach these.
+    /** Open (or closed) complaints, newest first: no words, only what a list shows. */
+    async complaintList(closed: boolean): Promise<{ ref: string; at: Date; closedAt: Date | null; replies: number }[]> {
+      const { rows } = await db.query<{ ref: string; created_at: Date; closed_at: Date | null; replies: number }>(
+        `SELECT c.ref, c.created_at, c.closed_at, count(r.id)::int AS replies
+         FROM complaints c LEFT JOIN complaint_replies r ON r.complaint_id = c.id
+         WHERE (c.closed_at IS NOT NULL) = $1 GROUP BY c.id ORDER BY c.created_at DESC LIMIT 1000`,
+        [closed],
+      );
+      return rows.map((r) => ({ ref: r.ref, at: r.created_at, closedAt: r.closed_at, replies: r.replies }));
+    },
+    /** One complaint by its reference, opened, with its replies and whose it is; null if there's none. */
+    async complaintByRef(ref: string): Promise<{
+      userId: string;
+      ref: string;
+      body: string;
+      at: Date;
+      closedAt: Date | null;
+      replies: { at: Date; body: string; staffId: string }[];
+    } | null> {
+      const { rows } = await db.query<{
+        id: string;
+        user_id: string;
+        body: Buffer;
+        created_at: Date;
+        closed_at: Date | null;
+      }>('SELECT id, user_id, body, created_at, closed_at FROM complaints WHERE ref = $1', [ref]);
+      const c = rows[0];
+      if (!c) return null;
+      const replies = (
+        await db.query<{ body: Buffer; staff_id: string; created_at: Date }>(
+          'SELECT body, staff_id, created_at FROM complaint_replies WHERE complaint_id = $1 ORDER BY created_at',
+          [c.id],
+        )
+      ).rows;
+      return {
+        userId: c.user_id,
+        ref,
+        body: await unlockText(c.user_id, 'complaint', c.body),
+        at: c.created_at,
+        closedAt: c.closed_at,
+        replies: await Promise.all(
+          replies.map(async (r) => ({
+            at: r.created_at,
+            body: await unlockText(c.user_id, 'complaint-reply', r.body),
+            staffId: r.staff_id,
+          })),
+        ),
+      };
+    },
+    /** Adds the team's reply to an open complaint: when it was saved and whose complaint it is, or why not. */
+    async addComplaintReply(
+      ref: string,
+      body: string,
+      staffId: string,
+    ): Promise<{ at: Date; userId: string } | 'missing' | 'closed'> {
+      return tx(async (q) => {
+        // FOR UPDATE: a close at the same moment waits, so a reply never lands on a closed complaint.
+        const { rows } = await q<{ id: string; user_id: string; closed_at: Date | null }>(
+          'SELECT id, user_id, closed_at FROM complaints WHERE ref = $1 FOR UPDATE',
+          [ref],
+        );
+        const c = rows[0];
+        if (!c) return 'missing';
+        if (c.closed_at) return 'closed';
+        const saved = await q<{ created_at: Date }>(
+          'INSERT INTO complaint_replies (complaint_id, body, staff_id) VALUES ($1, $2, $3) RETURNING created_at',
+          [c.id, await lockText(c.user_id, 'complaint-reply', body), staffId],
+        );
+        return { at: saved.rows[0].created_at, userId: c.user_id };
+      });
+    },
+    /** Closes a complaint; closing a closed one changes nothing. False if there's no such complaint. */
+    async closeComplaint(ref: string): Promise<boolean> {
+      const { rows } = await db.query(
+        'UPDATE complaints SET closed_at = coalesce(closed_at, now()) WHERE ref = $1 RETURNING ref',
+        [ref],
+      );
+      return rows.length > 0;
+    },
+    /** True the first time a signed admin request's id is seen; ids older than 10 minutes are forgotten (a signature
+     *  lasts 5). */
+    async firstAdminRequest(id: string): Promise<boolean> {
+      await db.query("DELETE FROM admin_requests WHERE seen_at < now() - interval '10 minutes'");
+      const { rows } = await db.query(
+        'INSERT INTO admin_requests (id) VALUES ($1) ON CONFLICT DO NOTHING RETURNING id',
+        [id],
+      );
+      return rows.length > 0;
+    },
+    // ---- Support access: a readable copy of the plan the person chose to show support, for 24 hours.
+    /** Keeps the copy (JSON) sealed and starts or restarts the 24 hours: when access ends. */
+    async startSupportAccess(userId: string, copy: string): Promise<Date> {
+      const { rows } = await db.query<{ until: Date }>(
+        `INSERT INTO support_access (user_id, copy, until) VALUES ($1, $2, now() + interval '24 hours')
+         ON CONFLICT (user_id) DO UPDATE SET copy = $2, until = now() + interval '24 hours' RETURNING until`,
+        [userId, await lockText(userId, 'support-copy', copy)],
+      );
+      return rows[0].until;
+    },
+    endSupportAccess: (userId: string) => db.query('DELETE FROM support_access WHERE user_id = $1', [userId]),
+    /** When the person's support access ends, or null when it's off. */
+    async supportUntil(userId: string): Promise<Date | null> {
+      const { rows } = await db.query<{ until: Date }>(
+        'SELECT until FROM support_access WHERE user_id = $1 AND until > now()',
+        [userId],
+      );
+      return rows[0]?.until ?? null;
+    },
+    /** For support (src/admin.ts): the copy of the account with this email while its access is on, the view kept with who
+     *  looked; null when there's no such account or its access is off (support can't tell which). */
+    async supportCopyFor(email: string, staffId: string): Promise<{ until: Date; copy: string } | null> {
+      const { rows } = await db.query<{ id: string; copy: Buffer; until: Date }>(
+        `SELECT u.id, a.copy, a.until FROM users u JOIN support_access a ON a.user_id = u.id
+         WHERE u.email_hash = $1 AND a.until > now()`,
+        [emailHash(keys, email)],
+      );
+      const r = rows[0];
+      if (!r) return null;
+      await db.query('INSERT INTO support_views (user_id, staff_id) VALUES ($1, $2)', [r.id, staffId]);
+      return { until: r.until, copy: await unlockText(r.id, 'support-copy', r.copy) };
+    },
+    /** Copies whose 24 hours are over are deleted (reads already ignore them): the count. */
+    async purgeSupportAccess(): Promise<number> {
+      return (await db.query('DELETE FROM support_access WHERE until <= now()')).rowCount ?? 0;
+    },
+
+    /** Where and how to email an account: its address and mood. */
+    async contactOf(userId: string): Promise<{ email: string; mood: string | null } | null> {
+      const { rows } = await db.query<{ email: Buffer; mood: string | null }>(
+        'SELECT email, mood FROM users WHERE id = $1',
+        [userId],
+      );
+      return rows[0] ? { email: await unlockText(userId, 'email', rows[0].email), mood: rows[0].mood } : null;
     },
 
     // ---- Emailed codes (reset a password, verify an email)

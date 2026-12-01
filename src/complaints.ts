@@ -10,14 +10,13 @@ import type { Repo } from './repo.ts';
 /** The handoff's promise: every complaint acknowledged within 30 days. */
 export const ACK_DAYS = 30;
 const day = (d: Date) => d.toISOString().slice(0, 10);
-/** A complaint as the phone shows it. replies: the team's answers, oldest first.
- *  ponytail: always empty until the admin panel writes replies; then only this fills them, the phone already draws them. */
-const shown = (ref: string, text: string, at: Date) => ({
+/** A complaint as the phone shows it. replies: the team's answers from the admin panel (src/admin.ts), oldest first. */
+const shown = (ref: string, text: string, at: Date, replies: { at: Date; body: string }[] = []) => ({
   ref,
   text,
   date: day(at),
   ack: day(new Date(at.getTime() + ACK_DAYS * 86_400_000)),
-  replies: [] as { date: string; text: string }[],
+  replies: replies.map((r) => ({ date: day(r.at), text: r.body })),
 });
 
 const body = {
@@ -32,7 +31,7 @@ export const complaintRoutes = (repo: Repo, cfg: Config, mail: Mailer) => async 
   app.get('/complaints', async (req, reply) => {
     const userId = await userOf(repo, req);
     if (!userId) return reply.code(401).send({ error: 'signed_out' });
-    return { complaints: (await repo.complaintsOf(userId)).map((c) => shown(c.ref, c.body, c.at)) };
+    return { complaints: (await repo.complaintsOf(userId)).map((c) => shown(c.ref, c.body, c.at, c.replies)) };
   });
 
   app.post<{ Body: { text: string } }>(

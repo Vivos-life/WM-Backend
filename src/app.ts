@@ -1,6 +1,7 @@
 // The HTTP app, built from a database and config so tests can run it without a network port.
 import Fastify from 'fastify';
 import rateLimit from '@fastify/rate-limit';
+import { adminRoutes } from './admin.ts';
 import { authRoutes } from './auth.ts';
 import { blobRoutes } from './blobs.ts';
 import { complaintRoutes } from './complaints.ts';
@@ -9,6 +10,7 @@ import type { Db } from './db.ts';
 import { createRepo } from './repo.ts';
 import type { Mailer } from './mail.ts';
 import { photoRoutes, type PhotoStore } from './photos.ts';
+import { supportRoutes } from './support.ts';
 
 export async function buildApp(db: Db, cfg: Config, mail: Mailer, photos: PhotoStore) {
   // Logs never carry request bodies or headers: passwords, tokens and envelopes stay out of them (the Monzo PIN-in-logs lesson).
@@ -28,5 +30,7 @@ export async function buildApp(db: Db, cfg: Config, mail: Mailer, photos: PhotoS
   await app.register(blobRoutes(repo));
   await app.register(complaintRoutes(repo, cfg, mail));
   await app.register(photoRoutes(repo, photos));
+  await app.register(supportRoutes(repo));
+  await app.register(adminRoutes(repo, cfg, mail));
   return app;
 }

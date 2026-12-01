@@ -14,12 +14,13 @@ const photos = r2Store(cfg.r2);
 const app = await buildApp(db, cfg, smtpMailer(cfg), photos);
 await app.listen({ host: cfg.host, port: cfg.port });
 
-// Accounts past their deletion date are removed at start and every hour.
+// Accounts past their deletion date, and support copies past their 24 hours, are removed at start and every hour.
 // ponytail: an in-process timer for one server; a system timer (cron, systemd) if it ever runs as several.
 const purge = () =>
-  purgeAccounts(repo, photos).then(
-    (n) => {
+  Promise.all([purgeAccounts(repo, photos), repo.purgeSupportAccess()]).then(
+    ([n, copies]) => {
       if (n) app.log.info({ deleted: n }, 'accounts deleted');
+      if (copies) app.log.info({ copies }, 'support copies ended');
     },
     (e: Error) => app.log.error({ err: e.message }, 'purge failed'),
   );

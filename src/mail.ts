@@ -49,25 +49,23 @@ const isDark = (hex: string) => {
 
 const SANS = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
 
-/** The emailed 6-digit code, as plain text and as HTML in the mood's colours. The HTML keeps to what mail apps draw
- *  reliably: tables, inline styles, a solid colour under the hero gradient (Outlook draws no gradients) and system fonts
- *  behind Manrope and DM Sans (most apps load no web fonts). The code and minutes are the only values in it, both digits. */
-export function codeMail(purpose: CodePurpose, code: string, minutes: number, mood?: string | null) {
-  const { body, note } = CODE_COPY[purpose](minutes);
-  const lead = 'Your What Matters code is';
+/** A page in the mood's colours, for every email to a person. It keeps to what mail apps draw reliably: tables, inline
+ *  styles, a solid colour under the hero gradient (Outlook draws no gradients) and system fonts behind Manrope and DM Sans
+ *  (most apps load no web fonts). inner is the email's own HTML; it must hold nothing the person typed. */
+function moodPage(mood: string | null | undefined, title: string, inner: (c: Record<string, string>) => string) {
   const c = Object.fromEntries(Object.entries(tokens.moods[moodOf(mood)]).map(([k, v]) => [k.slice(2), v])) as Record<
     string,
     string
   >;
   const scheme = isDark(c.bg) ? 'dark' : 'light';
-  const html = `<!doctype html>
+  return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="${scheme}">
 <meta name="supported-color-schemes" content="${scheme}">
-<title>Your What Matters code</title>
+<title>${title}</title>
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;700&amp;family=Manrope:wght@800&amp;display=swap" rel="stylesheet">
 <style>:root{color-scheme:${scheme};supported-color-schemes:${scheme}}body{margin:0;padding:0}@media (max-width:520px){.wm-pad{padding:28px 22px!important}.wm-code{font-size:32px!important;letter-spacing:6px!important}}</style>
 </head>
@@ -79,17 +77,52 @@ export function codeMail(purpose: CodePurpose, code: string, minutes: number, mo
 <span style="font-family:Manrope,${SANS};font-weight:800;font-size:21px;letter-spacing:-1px;color:${c.hink};">What Matters</span>
 </td></tr>
 <tr><td class="wm-pad" bgcolor="${c.surface}" style="background:${c.surface};border:1px solid ${c.line};border-top:0;border-radius:0 0 28px 28px;padding:32px;font-family:'DM Sans',${SANS};font-size:16px;line-height:1.5;color:${c.ink};">
-<p style="margin:0 0 14px;color:${c.ink};">${lead}</p>
-<div class="wm-code" style="background:${c.wash};border-radius:18px;padding:20px 12px;text-align:center;font-family:Manrope,${SANS};font-weight:800;font-size:38px;line-height:1.1;letter-spacing:8px;color:${c.ink};">${code}</div>
-<p style="margin:24px 0 0;color:${c.ink};">${body}</p>
-<p style="margin:14px 0 0;font-size:14px;color:${c.muted};">${note}</p>
+${inner(c)}
 </td></tr>
 </table>
 </td></tr>
 </table>
 </body>
 </html>`;
+}
+
+/** The emailed 6-digit code, as plain text and as HTML in the mood's colours. The code and minutes are the only values
+ *  in it, both digits. */
+export function codeMail(purpose: CodePurpose, code: string, minutes: number, mood?: string | null) {
+  const { body, note } = CODE_COPY[purpose](minutes);
+  const lead = 'Your What Matters code is';
+  const html = moodPage(
+    mood,
+    'Your What Matters code',
+    (c) => `<p style="margin:0 0 14px;color:${c.ink};">${lead}</p>
+<div class="wm-code" style="background:${c.wash};border-radius:18px;padding:20px 12px;text-align:center;font-family:Manrope,${SANS};font-weight:800;font-size:38px;line-height:1.1;letter-spacing:8px;color:${c.ink};">${code}</div>
+<p style="margin:24px 0 0;color:${c.ink};">${body}</p>
+<p style="margin:14px 0 0;font-size:14px;color:${c.muted};">${note}</p>`,
+  );
   return { subject: 'Your What Matters code', text: `${lead} ${code}.\n\n${body} ${note}`, html };
+}
+
+// Wording not in the handoff: for owner review. The reply itself stays in the app (email isn't sealed); only the
+// reference is here, and it is letters, digits and a hyphen.
+const REPLY_COPY = {
+  subject: (ref: string) => `A reply to your complaint ${ref}`,
+  lead: (ref: string) => `We've replied to your complaint ${ref}.`,
+  where:
+    'To read it, open What Matters and go to You, then Settings and privacy, then Privacy & your data, then Make a complaint.',
+  note: 'You can always send us another message there.',
+};
+
+/** Tells the person the team has replied to their complaint (from the admin panel), in their mood. */
+export function complaintReplyMail(ref: string, mood?: string | null) {
+  const lead = REPLY_COPY.lead(ref);
+  const html = moodPage(
+    mood,
+    REPLY_COPY.subject(ref),
+    (c) => `<p style="margin:0;color:${c.ink};">${lead}</p>
+<p style="margin:14px 0 0;color:${c.ink};">${REPLY_COPY.where}</p>
+<p style="margin:14px 0 0;font-size:14px;color:${c.muted};">${REPLY_COPY.note}</p>`,
+  );
+  return { subject: REPLY_COPY.subject(ref), text: `${lead}\n\n${REPLY_COPY.where} ${REPLY_COPY.note}`, html };
 }
 
 /** A complaint, to the team's inbox (COMPLAINTS_TO): plain text, so nothing the person typed is ever drawn as HTML. */

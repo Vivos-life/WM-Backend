@@ -22,6 +22,16 @@ export const r2Config = () => ({
   jurisdiction: process.env.R2_JURISDICTION ?? '',
 });
 
+/** The admin panel's signing secret for this app (32 bytes, base64), or null when the admin routes are off. */
+const adminSecret = () => {
+  const v = process.env.ADMIN_SIGNING_SECRET;
+  if (!v) return null;
+  const b = Buffer.from(v, 'base64');
+  if (b.length !== 32)
+    throw new Error('ADMIN_SIGNING_SECRET must be the 32 byte secret the admin panel showed (base64)');
+  return b;
+};
+
 export function loadConfig(env: 'app' | 'test' = 'app') {
   return {
     databaseUrl: need(env === 'test' ? 'TEST_DATABASE_URL' : 'DATABASE_URL'),
@@ -35,6 +45,7 @@ export function loadConfig(env: 'app' | 'test' = 'app') {
     },
     mailFrom: need('MAIL_FROM'),
     complaintsTo: need('COMPLAINTS_TO'),
+    adminSecret: adminSecret(),
     resetMs: int('RESET_CODE_MINUTES', 15) * 60_000,
     accessMs: int('ACCESS_TOKEN_MINUTES', 15) * 60_000,
     refreshMs: int('REFRESH_TOKEN_DAYS', 30) * 86_400_000,
