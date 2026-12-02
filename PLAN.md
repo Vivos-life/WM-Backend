@@ -25,7 +25,7 @@ for a decision).
 | 3 | Account deletion | done (removal from backups waits for phase 6) |
 | 4 | Own photos (R2) | done |
 | 5 | Email | done locally; live sender blocked |
-| 6 | Deployment and backups | blocked |
+| 6 | Deployment and backups | built; waiting to be run on the VPS |
 | 7 | Encryption at rest | done; the dev database sealed 1 Dec 2026 |
 | 8 | Server for the held-back screens | open (devices and complaints built; notifications open) |
 | 9 | Membership and billing | built (RevenueCat; purchases tested only once the development build and store products exist) |
@@ -61,12 +61,20 @@ bucket (EU jurisdiction). `npm run r2:check` tries the real bucket. A replaced p
 `mail-preview/`; `npm run mail:check -- <email> [mood|all]` sends them, one every 10 seconds. **Blocked:** the live sender
 (Resend or similar), owner's choice. The wording is not in the handoff and waits for owner review.
 
-### 6. Deployment and backups: blocked
+### 6. Deployment and backups: built, waiting to be run on the VPS
 
-To build: the VPS (process manager, HTTPS, Postgres, migrations on start as now), backups to Cloudflare, removal of a deleted
-account from backups within 35 days (the privacy notice promises it). Done when the app on a phone off the laptop's Wi-Fi signs
-in, syncs and restores from a backup. nginx keeps `/admin/` off the internet: the admin panel calls this app on the same
-server (`src/admin.ts`). **Waits for:** the VPS and the live email sender.
+Built 3 Dec 2026: backups (`src/backup.ts`, `npm run backup` and `npm run restore -- <database url> [name]`): pg_dump,
+sealed with its own backup key (AES-256-GCM; never the master key, never stored with the backups), sent to any
+S3-compatible bucket (`BACKUP_S3_*`; photos and backups share one S3 client, `s3Store` in `src/photos.ts`, so moving
+either is env values only), kept at most 35 days so a deleted account leaves every backup within 35 days. Tested end to
+end on the test database (back up, delete the account, restore, sign in). `deploy/`: systemd units for the API and a
+nightly backup timer (systemd rather than pm2: built into Ubuntu, no extra tool), nginx with HTTPS only and `/admin/` kept
+off the internet. Fixed on the way: behind nginx every request looked like 127.0.0.1, so one sign-in limit would have
+locked everyone out at once (`trustProxy`, test seen failing first).
+
+**Waits for** (owner): the email sender's SMTP values (the API's address is `wmapi.vivos-life.com`); the backup
+bucket (after the manager's review of where data is kept); then the owner runs the server steps one at a time. Done when
+the app on a phone off the laptop's Wi-Fi signs in, syncs, and a backup restores into an empty database.
 
 ### 7. Encryption at rest: done
 

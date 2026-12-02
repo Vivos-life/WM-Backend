@@ -14,6 +14,8 @@ export type PhotoStore = {
   delete(key: string): Promise<void>;
   /** Every photo whose key starts with prefix: an account's, when it's deleted. */
   deleteAll(prefix: string): Promise<void>;
+  /** The keys that start with prefix (the backups use it to find old ones). */
+  list(prefix: string): Promise<string[]>;
 };
 
 // ponytail: 1 MB is far above a 640 px JPEG; raise it if the phone ever sends larger photos.
@@ -23,19 +25,30 @@ const ID = '^[A-Za-z0-9-]{8,64}$';
 export const photoKey = (userId: string, id: string) => `u/${userId}/${id}.jpg`;
 export const userPrefix = (userId: string) => `u/${userId}/`;
 
-export function r2Store(r2: Config['r2']): PhotoStore {
-  const aws = new AwsClient({
-      accessKeyId: r2.keyId,
-      secretAccessKey: r2.secret,
-      service: 's3',
-      region: 'auto',
-    }),
-    base = `https://${r2.account}.${r2.jurisdiction ? r2.jurisdiction + '.' : ''}r2.cloudflarestorage.com/${r2.bucket}/`;
+/** Photos in R2: its bucket address, from the account id and jurisdiction. */
+export const r2Store = (r2: Config['r2']) =>
+  s3Store({
+    base: `https://${r2.account}.${r2.jurisdiction ? r2.jurisdiction + '.' : ''}r2.cloudflarestorage.com/${r2.bucket}/`,
+    keyId: r2.keyId,
+    secret: r2.secret,
+    region: 'auto',
+  });
+
+/** Any S3-compatible bucket (R2, AWS, OVHcloud, DigitalOcean...): base is the bucket's address, ending in /. Moving the
+ *  photos or the backups elsewhere is a change of these four values only. */
+export function s3Store(o: { base: string; keyId: string; secret: string; region: string }): PhotoStore {
+  const aws = new AwsClient({ accessKeyId: o.keyId, secretAccessKey: o.secret, service: 's3', region: o.region }),
+    base = o.base.endsWith('/') ? o.base : o.base + '/';
   const ok = async (r: Response, what: string) => {
-    // R2's own reason (an S3 error code such as AccessDenied or NoSuchBucket) helps tell a wrong key from a wrong bucket.
+    // The store's own reason (an S3 error code such as AccessDenied or NoSuchBucket) tells a wrong key from a wrong bucket.
     if (!r.ok)
-      throw new Error(`R2 ${what}: ${r.status} ${/<Code>([^<]+)<\/Code>/.exec(await r.text())?.[1] ?? ''}`.trim());
+      throw new Error(`S3 ${what}: ${r.status} ${/<Code>([^<]+)<\/Code>/.exec(await r.text())?.[1] ?? ''}`.trim());
     return r;
+  };
+  // ponytail: one page of up to 1,000 keys; an account's photos and 35 daily backups are far fewer.
+  const list = async (prefix: string) => {
+    const r = await ok(await aws.fetch(`${base}?list-type=2&prefix=${encodeURIComponent(prefix)}`), 'list');
+    return [...(await r.text()).matchAll(/<Key>([^<]+)<\/Key>/g)].map((m) => m[1]);
   };
   const del = async (key: string) => {
     const r = await aws.fetch(base + key, { method: 'DELETE' });
@@ -58,11 +71,9 @@ export function r2Store(r2: Config['r2']): PhotoStore {
       return Buffer.from(await (await ok(r, 'get')).arrayBuffer());
     },
     delete: del,
+    list,
     async deleteAll(prefix) {
-      // ponytail: lists up to 1,000 keys and deletes them one by one; an account holds far fewer photos than that.
-      const r = await ok(await aws.fetch(`${base}?list-type=2&prefix=${encodeURIComponent(prefix)}`), 'list');
-      const keys = [...(await r.text()).matchAll(/<Key>([^<]+)<\/Key>/g)].map((m) => m[1]);
-      for (const k of keys) await del(k);
+      for (const k of await list(prefix)) await del(k);
     },
   };
 }
@@ -75,6 +86,7 @@ export function memoryStore(): PhotoStore & { keys(): string[] } {
     get: async (k) => m.get(k) ?? null,
     delete: async (k) => void m.delete(k),
     deleteAll: async (p) => [...m.keys()].filter((k) => k.startsWith(p)).forEach((k) => m.delete(k)),
+    list: async (p) => [...m.keys()].filter((k) => k.startsWith(p)),
     keys: () => [...m.keys()],
   };
 }

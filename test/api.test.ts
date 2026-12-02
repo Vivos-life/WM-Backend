@@ -956,3 +956,33 @@ test('health', async () => {
     await t.close();
   }
 });
+
+test('behind nginx, each visitor has their own sign-in limit (the proxy on this server says who they are)', async () => {
+  const t = await fresh();
+  try {
+    const login = (ip: string) =>
+      t.app.inject({
+        method: 'POST',
+        url: '/auth/login',
+        payload: { email: 'nobody@example.com', password: 'wrong password' },
+        headers: { 'x-forwarded-for': ip },
+        remoteAddress: '127.0.0.1',
+      });
+    for (let i = 0; i < 10; i++) await login('203.0.113.1');
+    assert.equal((await login('203.0.113.1')).statusCode, 429, 'one visitor hits the limit');
+    assert.notEqual((await login('203.0.113.2')).statusCode, 429, 'another visitor still can sign in');
+    // Only the local proxy is believed: a forwarded address from anywhere else is ignored.
+    const far = (ip: string) =>
+      t.app.inject({
+        method: 'POST',
+        url: '/auth/login',
+        payload: { email: 'nobody@example.com', password: 'wrong password' },
+        headers: { 'x-forwarded-for': ip },
+        remoteAddress: '198.51.100.7',
+      });
+    for (let i = 0; i < 10; i++) await far('203.0.113.' + (10 + i));
+    assert.equal((await far('203.0.113.99')).statusCode, 429, 'a made-up forwarded address doesn’t dodge the limit');
+  } finally {
+    await t.close();
+  }
+});

@@ -1,0 +1,25 @@
+# The What Matters API on the VPS (PLAN.md phase 6). Copy to /etc/systemd/system/, then:
+#   systemctl daemon-reload && systemctl enable --now what-matters-api
+# Logs: journalctl -u what-matters-api -f. It migrates the database at every start (src/server.ts).
+[Unit]
+Description=What Matters API
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+User=whatmatters
+Group=whatmatters
+WorkingDirectory=/srv/what-matters/backend
+ExecStart=/usr/bin/node --env-file=.env src/server.ts
+Restart=always
+RestartSec=5
+# Nothing on this box but the API itself can read its .env and keys (both chmod 600, owned by whatmatters).
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+
+[Install]
+WantedBy=multi-user.target

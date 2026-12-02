@@ -22,6 +22,24 @@ export const r2Config = () => ({
   jurisdiction: process.env.R2_JURISDICTION ?? '',
 });
 
+/** Backups (src/backup.ts): read only by the backup and restore commands, so the server starts without them. The bucket
+ *  is any S3-compatible one (BACKUP_S3_URL is its address); keep it off this server, and in the UK if the notice says so. */
+export function backupConfig() {
+  const keepDays = int('BACKUP_KEEP_DAYS', 35);
+  if (keepDays > 35)
+    throw new Error('BACKUP_KEEP_DAYS can be 35 at most: the privacy notice promises removal within 35 days');
+  return {
+    store: {
+      base: need('BACKUP_S3_URL'),
+      keyId: need('BACKUP_S3_KEY_ID'),
+      secret: need('BACKUP_S3_SECRET'),
+      region: process.env.BACKUP_S3_REGION || 'auto',
+    },
+    keyFile: need('BACKUP_KEY_FILE'),
+    keepDays,
+  };
+}
+
 /** The admin panel's signing secret for this app (32 bytes, base64), or null when the admin routes are off. */
 const adminSecret = () => {
   const v = process.env.ADMIN_SIGNING_SECRET;

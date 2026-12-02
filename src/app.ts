@@ -18,6 +18,9 @@ export async function buildApp(db: Db, cfg: Config, mail: Mailer, photos: PhotoS
   const app = Fastify({
     logger: { level: 'info', serializers: { req: (r) => ({ method: r.method, url: r.url }) } },
     bodyLimit: 1_500_000,
+    // nginx on this server passes on who the visitor is (X-Forwarded-For); believe it from that one hop only. Without it every
+    // request looks like 127.0.0.1 and one shared sign-in limit locks everyone out together.
+    trustProxy: '127.0.0.1',
     // Reject fields the API doesn't know, rather than silently dropping them.
     ajv: { customOptions: { removeAdditional: false } },
   });
