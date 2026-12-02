@@ -986,3 +986,9 @@ test('behind nginx, each visitor has their own sign-in limit (the proxy on this 
     await t.close();
   }
 });
+
+test('a complaint’s day is the UK day: half past midnight in British Summer Time is that day, not the UTC one', async () => {
+  const { ukDay } = await import('../src/complaints.ts');
+  assert.equal(ukDay(new Date('2026-07-01T23:30:00Z')), '2026-07-02');
+  assert.equal(ukDay(new Date('2026-12-02T23:30:00Z')), '2026-12-02', 'in winter the UK day is the UTC day');
+});

@@ -1,5 +1,5 @@
 // npm run backup: a sealed backup of the database to the backup bucket, and the expired ones removed (src/backup.ts).
-// On the server it runs every night from the systemd timer in deploy/.
+// On the server it runs every night from crontab (deploy/crontab.txt).
 import { backUp, loadBackupKey } from '../src/backup.ts';
 import { backupConfig } from '../src/config.ts';
 import { s3Store } from '../src/photos.ts';

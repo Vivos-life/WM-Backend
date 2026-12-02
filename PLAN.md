@@ -67,8 +67,9 @@ Built 3 Dec 2026: backups (`src/backup.ts`, `npm run backup` and `npm run restor
 sealed with its own backup key (AES-256-GCM; never the master key, never stored with the backups), sent to any
 S3-compatible bucket (`BACKUP_S3_*`; photos and backups share one S3 client, `s3Store` in `src/photos.ts`, so moving
 either is env values only), kept at most 35 days so a deleted account leaves every backup within 35 days. Tested end to
-end on the test database (back up, delete the account, restore, sign in). `deploy/`: systemd units for the API and a
-nightly backup timer (systemd rather than pm2: built into Ubuntu, no extra tool), nginx with HTTPS only and `/admin/` kept
+end on the test database (back up, delete the account, restore, sign in). `deploy/`: pm2 for the API, like the other sites on
+the VPS (`pm2 start deploy/pm2.json && pm2 save`; it migrates at every start), and crontab for the nightly backup
+(`deploy/crontab.txt`) (owner, 3 Dec 2026), nginx with HTTPS only and `/admin/` kept
 off the internet. Fixed on the way: behind nginx every request looked like 127.0.0.1, so one sign-in limit would have
 locked everyone out at once (`trustProxy`, test seen failing first).
 

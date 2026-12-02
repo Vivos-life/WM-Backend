@@ -1,0 +1,13 @@
+{
+  "apps": [
+    {
+      "name": "what-matters-api",
+      "script": "src/server.ts",
+      "interpreter": "node",
+      "node_args": "--env-file=.env",
+      "cwd": "/srv/what-matters/backend",
+      "autorestart": true,
+      "restart_delay": 5000
+    }
+  ]
+}

@@ -9,7 +9,10 @@ import type { Repo } from './repo.ts';
 
 /** The handoff's promise: every complaint acknowledged within 30 days. */
 export const ACK_DAYS = 30;
-const day = (d: Date) => d.toISOString().slice(0, 10);
+/** The UK day, YYYY-MM-DD: the people and the team are in the UK, and the UTC day is the day before for the first hour after
+ *  midnight in British Summer Time. */
+export const ukDay = (d: Date) => d.toLocaleDateString('en-CA', { timeZone: 'Europe/London' });
+const day = ukDay;
 /** A complaint as the phone shows it. replies: the team's answers from the admin panel (src/admin.ts), oldest first. */
 const shown = (ref: string, text: string, at: Date, replies: { at: Date; body: string }[] = []) => ({
   ref,

@@ -1,0 +1,3 @@
+# The nightly backup (scripts/backup.ts), for the crontab of the user that runs the API (crontab -e as that user).
+# 03:15 server time; the output goes to a log beside it so a failed night shows.
+15 3 * * * cd /srv/what-matters/backend && /usr/bin/node --env-file=.env scripts/backup.ts >> /srv/what-matters/backup.log 2>&1
