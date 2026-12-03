@@ -134,7 +134,7 @@ export const adminRoutes = (repo: Repo, cfg: Config, mail: Mailer) => async (app
         status,
         freeUntil: freeUntil && iso(freeUntil),
         paidUntil: paidUntil && iso(paidUntil),
-      }))(membershipOf(new Date(), a.createdAt, cfg.freeMonths, await repo.paidOf(id))),
+      }))(membershipOf(new Date(), cfg.freeUntil, await repo.paidOf(id))),
     };
   };
   /** The account in the path and the staff member in the body, or a refusal already sent. */

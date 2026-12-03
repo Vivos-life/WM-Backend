@@ -1,4 +1,5 @@
-// Membership (the handoff's rules: a free period once from joining, then £9.99 a month through the App Store or Google Play;
+// Membership (owner, 3 Dec 2026: free for everyone until one day, three months after launch, then £4.99 a month through the
+// App Store or Google Play, no free period for anyone joining later; the handoff's rules otherwise:
 // read-only when it ends, where seeing, correcting, downloading and deleting still work and only adding stops). Paid
 // membership comes from RevenueCat: the server asks RevenueCat's API itself, after a purchase on the phone or when RevenueCat's
 // webhook says something changed, so a phone can't claim to have paid. One status here drives both what the phone shows and
@@ -16,16 +17,9 @@ const DAY = 86_400_000;
 export type Paid = { until: Date | null; willRenew: boolean; store: string | null; product: string | null };
 export type Status = 'off' | 'trial' | 'ending' | 'member' | 'cancelled' | 'ended';
 
-const addMonths = (d: Date, n: number) => {
-  const x = new Date(d);
-  x.setUTCMonth(x.getUTCMonth() + n);
-  return x;
-};
-
-/** Where a person stands. freeMonths null: membership isn't switched on yet, so everyone can add. */
-export function membershipOf(now: Date, joined: Date, freeMonths: number | null, paid: Paid | null) {
-  if (freeMonths === null) return { status: 'off' as Status, freeUntil: null, paidUntil: null, canAdd: true };
-  const freeUntil = addMonths(joined, freeMonths);
+/** Where a person stands. freeUntil null: membership isn't switched on yet, so everyone can add. */
+export function membershipOf(now: Date, freeUntil: Date | null, paid: Paid | null) {
+  if (freeUntil === null) return { status: 'off' as Status, freeUntil: null, paidUntil: null, canAdd: true };
   const paidUntil = paid?.until && paid.until > now ? paid.until : null;
   const status: Status = paidUntil
     ? paid!.willRenew
@@ -80,7 +74,7 @@ export const membershipRoutes =
     const statusOf = async (userId: string) => {
       const a = await repo.accountOf(userId);
       if (!a) return null;
-      return membershipOf(new Date(), a.createdAt, cfg.freeMonths, await repo.paidOf(userId));
+      return membershipOf(new Date(), cfg.freeUntil, await repo.paidOf(userId));
     };
     /** Asks RevenueCat and keeps the answer. */
     const sync = async (userId: string) => {
@@ -94,6 +88,9 @@ export const membershipRoutes =
       paidUntil: iso(m.paidUntil),
       canAdd: m.canAdd,
     });
+
+    // The terms, for anyone (the phone's first screens come before sign-in): whether membership is on, and until when it's free.
+    app.get('/membership/terms', async () => ({ freeUntil: iso(cfg.freeUntil) }));
 
     app.get('/account/membership', async (req, reply) => {
       const userId = await userOf(repo, req);

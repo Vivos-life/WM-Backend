@@ -101,11 +101,11 @@ here: the phone holds the household, and signing in moves it.
 
 ### 9. Membership and billing: built
 
-Six months free once, two-tap cancel, read-only after it ends (handoff; three or six months is an owner decision). Billing is RevenueCat (`../AGENTS.md`). Built 2 Dec 2026: `src/membership.ts` (status from joining date, free months and
-the paid state; `GET /account/membership`, `POST /account/membership/refresh`, `POST /webhooks/revenuecat` with its
+Free for everyone until one day, three months after launch, then £4.99 a month; two-tap cancel, read-only after it ends
+(owner, 3 Dec 2026). Billing is RevenueCat (`../AGENTS.md`). Built 2 Dec 2026, changed 3 Dec 2026 to one day for everyone:
+`src/membership.ts` (status from `MEMBERSHIP_FREE_UNTIL` and the paid state; `GET /membership/terms` for anyone; `GET /account/membership`, `POST /account/membership/refresh`, `POST /webhooks/revenuecat` with its
 Authorization header), migration 010 (`memberships`), membership shown in the admin panel's account help. Off until
-`MEMBERSHIP_FREE_MONTHS` is set. Not built: the trial-end reminder 7 days before (the phone schedules reminders; it needs the
-free period's end from here).
+`MEMBERSHIP_FREE_UNTIL` is set. The reminder 7 days before the end is scheduled on the phone.
 
 ### 10. After the phone app: open
 

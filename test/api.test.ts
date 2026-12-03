@@ -850,27 +850,36 @@ test('admin account help: find by email, sign devices out, resend the code, sche
   }
 });
 
-test('membership: free from joining, then paid or read-only; off until the free months are set', () => {
-  const joined = new Date('2026-01-10T12:00:00Z'),
+test('membership: free until one day for everyone, then paid or read-only; off until that day is set', () => {
+  const free = new Date('2026-04-10T12:00:00Z'),
     at = (iso: string) => new Date(iso);
-  assert.deepEqual(membershipOf(at('2030-01-01T00:00:00Z'), joined, null, null), {
+  assert.deepEqual(membershipOf(at('2030-01-01T00:00:00Z'), null, null), {
     status: 'off',
     freeUntil: null,
     paidUntil: null,
     canAdd: true,
   });
-  assert.equal(membershipOf(at('2026-03-01T00:00:00Z'), joined, 3, null).status, 'trial');
-  assert.equal(membershipOf(at('2026-04-05T00:00:00Z'), joined, 3, null).status, 'ending', 'the last 7 days');
-  const ended = membershipOf(at('2026-04-11T00:00:00Z'), joined, 3, null);
+  assert.equal(membershipOf(at('2026-03-01T00:00:00Z'), free, null).status, 'trial');
+  assert.equal(membershipOf(at('2026-04-05T00:00:00Z'), free, null).status, 'ending', 'the last 7 days');
+  const ended = membershipOf(at('2026-04-11T00:00:00Z'), free, null);
   assert.deepEqual([ended.status, ended.canAdd], ['ended', false]);
   const paid = { until: at('2026-05-10T12:00:00Z'), willRenew: true, store: 'app_store', product: 'wm_monthly' };
-  assert.equal(membershipOf(at('2026-04-20T00:00:00Z'), joined, 3, paid).status, 'member');
-  assert.equal(membershipOf(at('2026-04-20T00:00:00Z'), joined, 3, { ...paid, willRenew: false }).status, 'cancelled');
+  assert.equal(membershipOf(at('2026-04-20T00:00:00Z'), free, paid).status, 'member');
+  assert.equal(membershipOf(at('2026-04-20T00:00:00Z'), free, { ...paid, willRenew: false }).status, 'cancelled');
   assert.equal(
-    membershipOf(at('2026-05-11T00:00:00Z'), joined, 3, { ...paid, willRenew: false }).canAdd,
+    membershipOf(at('2026-05-11T00:00:00Z'), free, { ...paid, willRenew: false }).canAdd,
     false,
     'paid time over',
   );
+});
+
+test('membership terms: off says so to anyone, so the phone shows nothing about it', async () => {
+  const t = await fresh({ freeUntil: null });
+  try {
+    assert.deepEqual((await t.call('GET', '/membership/terms')).json(), { freeUntil: null });
+  } finally {
+    await t.close();
+  }
 });
 
 test('membership: the server asks RevenueCat itself, after a purchase or a signed webhook', async () => {
@@ -886,8 +895,9 @@ test('membership: the server asks RevenueCat itself, after a purchase or a signe
       }),
     );
   }) as typeof fetch;
+  const freeUntil = new Date(Date.now() + 90 * 86_400_000);
   const t = await fresh(
-    { freeMonths: 3, revenueCat: { secretKey: 'sk_test', webhookAuth: 'hook-secret' } },
+    { freeUntil, revenueCat: { secretKey: 'sk_test', webhookAuth: 'hook-secret' } },
     fakeRevenueCat,
   );
   try {
@@ -897,8 +907,11 @@ test('membership: the server asks RevenueCat itself, after a purchase or a signe
     assert.equal(m.canAdd, true);
     assert.match(m.appUserId, /^[0-9a-f-]{36}$/);
 
-    // The free months are over: read-only.
-    await t.db.query("UPDATE users SET created_at = now() - interval '4 months'");
+    // The terms, before sign-in: on, and free until that day.
+    assert.deepEqual((await t.call('GET', '/membership/terms')).json(), { freeUntil: freeUntil.toISOString() });
+
+    // The free period is over, for everyone at once: read-only.
+    freeUntil.setTime(Date.now() - 1000);
     m = (await t.call('GET', '/account/membership', undefined, accessToken)).json();
     assert.deepEqual([m.status, m.canAdd], ['ended', false]);
 
