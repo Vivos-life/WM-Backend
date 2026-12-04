@@ -5,7 +5,7 @@
       "script": "src/server.ts",
       "interpreter": "node",
       "node_args": "--env-file=.env",
-      "cwd": "/srv/what-matters/backend",
+      "cwd": "/root/what-matters/WM-Backend",
       "autorestart": true,
       "restart_delay": 5000
     }

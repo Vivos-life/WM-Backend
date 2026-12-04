@@ -58,8 +58,8 @@ bucket (EU jurisdiction). `npm run r2:check` tries the real bucket. A replaced p
 
 `src/mail.ts`: SMTP through nodemailer (Mailtrap locally). Code emails are HTML in the person's mood (`users.mood`, set by
 `PUT /account/mood`; the default mood for sign-up) plus the same words as plain text. `npm run mail:preview` writes all 18 to
-`mail-preview/`; `npm run mail:check -- <email> [mood|all]` sends them, one every 10 seconds. **Blocked:** the live sender
-(Resend or similar), owner's choice. The wording is not in the handoff and waits for owner review.
+`mail-preview/`; `npm run mail:check -- <email> [mood|all]` sends them, one every 10 seconds. Live sender decided 4 Dec 2026: the Vivos
+Microsoft 365 mailbox `hello@vivos-life.com` (`.env.example`); not yet sent through. The wording is not in the handoff and waits for owner review.
 
 ### 6. Deployment and backups: built, waiting to be run on the VPS
 
